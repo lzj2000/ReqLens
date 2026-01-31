@@ -11,14 +11,34 @@ export type DevtoolsMessageType = (typeof DEVTOOLS_MESSAGE_TYPES)[keyof typeof D
 
 /**
  * DevTools 采集到的网络请求完成事件
- * - 基于 HAR Entry（不包含 getContent 函数），字段更完整
- * - 注意：默认不建议在控制台/持久化中打印或存储敏感字段（如 query、cookie、token）
+ * - 经过处理的精简数据，仅包含用户关注的核心字段
  */
-export type DevtoolsNetworkRequestFinishedPayload = chrome.devtools.network.HAREntry
+export interface NetworkRequestPayload {
+  /** 唯一标识符 */
+  id: string
+  /** 请求方法 (如 GET, POST, PUT, DELETE, PATCH, OPTIONS, HEAD 等，甚至可能是自定义方法) */
+  method: string
+  /** 完整 URL */
+  url: string
+  /** 查询参数 (通常为数组，但也可能因宿主环境差异表现为其他类型，UI 层需做兜底处理) */
+  query: any
+  /** 请求体 (如果有) */
+  body?: string
+  /** 请求开始时间 (ISO 8601) */
+  startTime: string
+  /** 总耗时 (ms) */
+  duration: number
+  /** 响应内容 (文本形式) */
+  responseBody?: string
+  /** 响应体大小 (字节) */
+  size: number
+  /** HTTP 状态码 (如 200, 404, 500; 网络错误可能为 0) */
+  status: number
+}
 
 /** 消息路由表：每个 type 对应一个 payload 结构 */
 interface MessageMap {
-  [DEVTOOLS_MESSAGE_TYPES.NETWORK_REQUEST]: DevtoolsNetworkRequestFinishedPayload
+  [DEVTOOLS_MESSAGE_TYPES.NETWORK_REQUEST]: NetworkRequestPayload
 }
 
 /** 标准消息包裹结构 */
