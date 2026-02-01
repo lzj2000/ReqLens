@@ -33,8 +33,11 @@ export default function App() {
 
   return (
     <div className="h-screen w-full flex flex-col bg-white dark:bg-gray-900 text-slate-900 dark:text-slate-100">
-      <div className="flex-none h-8 border-b border-gray-200 dark:border-gray-700 flex items-center px-4 space-x-4">
-        <h1 className="font-bold text-sm">ReqLens</h1>
+      <div className="flex-none h-10 border-b border-gray-200 dark:border-gray-700 flex items-center px-4 space-x-4 bg-white dark:bg-gray-900 shadow-sm z-10">
+        <h1 className="font-bold text-sm text-gray-900 dark:text-gray-100 flex items-center">
+          <span className="text-blue-600 mr-1.5 text-lg">🔍</span>
+          ReqLens
+        </h1>
 
         {/* 过滤器输入框 */}
         <input
@@ -42,14 +45,12 @@ export default function App() {
           placeholder="Filter"
           value={filterText}
           onChange={e => setFilterText(e.target.value)}
-          className="h-6 px-2 text-xs bg-gray-100 dark:bg-gray-800 border border-transparent focus:border-blue-500 rounded outline-none text-gray-900 dark:text-gray-100 w-48 transition-all"
+          className="h-7 px-3 text-xs bg-gray-100 dark:bg-gray-800 border border-transparent focus:border-blue-500 rounded-md outline-none text-gray-900 dark:text-gray-100 w-64 transition-all placeholder:text-gray-400"
         />
 
-        <div className="text-xs text-gray-500">
+        <div className="text-xs text-gray-500 font-medium">
           {filteredRequests.length}
-          {' '}
-          /
-          {' '}
+          <span className="mx-1 text-gray-300">/</span>
           {requests.length}
           {' '}
           requests
@@ -58,9 +59,10 @@ export default function App() {
         <button
           type="button"
           onClick={() => setIsSettingsOpen(true)}
-          className="text-xs px-2 py-1 mr-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded text-gray-600 dark:text-gray-400"
+          className="text-xs px-3 py-1.5 mr-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-md text-gray-600 dark:text-gray-400 font-medium transition-colors flex items-center"
         >
-          ⚙️ Settings
+          <span className="mr-1.5">⚙️</span>
+          Settings
         </button>
         <button
           type="button"
@@ -68,8 +70,9 @@ export default function App() {
             setRequests([])
             setSelectedId(null)
           }}
-          className="text-xs px-2 py-1 hover:bg-gray-100 dark:hover:bg-gray-800 rounded text-gray-600 dark:text-gray-400"
+          className="text-xs px-3 py-1.5 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-md text-gray-600 dark:text-gray-400 hover:text-red-600 dark:hover:text-red-400 font-medium transition-colors flex items-center"
         >
+          <span className="mr-1.5">🗑️</span>
           Clear
         </button>
       </div>

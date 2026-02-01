@@ -7,7 +7,11 @@ import { DEVTOOLS_MESSAGE_TYPES, type NetworkRequestPayload, sendMessage } from 
 import { getBoundaryFromContentType, parseMultipartBody } from '../shared/utils'
 
 /** 注册 Network 面板入口，panel.html 中挂载 React UI */
-chrome.devtools.panels.create('Network', '', 'panel.html')
+chrome.devtools.panels.create(
+  'ReqLens',
+  '',
+  'panel.html',
+)
 
 /**
  * 监听被调试页面的网络请求

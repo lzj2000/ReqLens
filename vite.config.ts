@@ -5,16 +5,16 @@ import { defineConfig } from 'vite'
 
 const manifest = {
   manifest_version: 3,
-  name: 'DevTools Network Demo',
+  name: 'ReqLens',
   version: '0.0.0',
-  description: 'MV3 + Vite + React DevTools panel demo (no functionality).',
+  description: 'Inspect and decrypt network requests in real-time.',
   background: {
     service_worker: 'src/background/index.ts',
     type: 'module',
   },
   devtools_page: 'devtools.html',
   action: {
-    default_title: 'DevTools Demo',
+    default_title: 'ReqLens',
   },
   permissions: [
     'storage',
