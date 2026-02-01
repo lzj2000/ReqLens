@@ -9,6 +9,7 @@ export interface DecryptionRule {
   domainRegex: string
   requestScript: string
   responseScript: string
+  queryScript?: string
   enabled: boolean
 }
 

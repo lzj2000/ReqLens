@@ -7,6 +7,11 @@ export interface RequestDetailProps {
   request: NetworkRequestPayload | null
 }
 
+interface DecryptedQuery {
+  name: string
+  value: string
+}
+
 function formatSize(bytes: number): string {
   if (bytes < 1024)
     return `${bytes} B`
@@ -20,6 +25,7 @@ export function RequestDetail({ request }: RequestDetailProps) {
   const [responseSearch, setResponseSearch] = useState('')
   const [decryptedBody, setDecryptedBody] = useState<string | null>(null)
   const [decryptedResponse, setDecryptedResponse] = useState<string | null>(null)
+  const [decryptedQuery, setDecryptedQuery] = useState<DecryptedQuery[] | null>(null)
 
   // 监听请求变化，尝试解密
   useEffect(() => {
@@ -28,6 +34,7 @@ export function RequestDetail({ request }: RequestDetailProps) {
     if (!request) {
       setDecryptedBody(null)
       setDecryptedResponse(null)
+      setDecryptedQuery(null)
       return
     }
 
@@ -37,22 +44,23 @@ export function RequestDetail({ request }: RequestDetailProps) {
 
         // 1. 找出所有匹配且启用的规则
         const matchedRules = rules.filter(r => r.enabled && new RegExp(r.domainRegex).test(request.url))
-        
+
         // 2. 按正则长度降序排序（越长越优先）
         matchedRules.sort((a, b) => b.domainRegex.length - a.domainRegex.length)
-        
+
         // 3. 取第一个
         const matchedRule = matchedRules[0]
 
         if (!matchedRule) {
           setDecryptedBody(null)
           setDecryptedResponse(null)
+          setDecryptedQuery(null)
           return
         }
 
         // 在目标页面上下文中执行解密逻辑
 
-        const executeScript = (script: string, payload: string): Promise<string> => {
+        const executeScript = (script: string, payload: any): Promise<any> => {
           return new Promise((resolve) => {
             // 构造要执行的代码字符串
             // 我们将 payload 和 script 包装在一个立即执行函数中，避免污染全局变量
@@ -74,21 +82,26 @@ export function RequestDetail({ request }: RequestDetailProps) {
                   const userFunc = new Function('input', 'libraries', ${JSON.stringify(script)});
                   const result = userFunc(input, libraries);
                   
-                  return typeof result === 'string' ? result : JSON.stringify(result);
+                  // 对于对象/数组，直接返回（eval 会自动序列化基本类型，但对于复杂对象可能需要 stringify）
+                  // 这里的 result 会被 chrome.devtools API 序列化传回
+                  return result; 
                 } catch (e) {
-                  return '[Decryption Error]: ' + e.message;
+                  // 如果是对象/数组解密失败，返回特定错误结构以便前端判断
+                  return { __error: e.message };
                 }
               })()
             `
 
             // 检查 API 是否可用（在非 DevTools 环境下不可用）
             if (typeof chrome === 'undefined' || !chrome.devtools || !chrome.devtools.inspectedWindow) {
+              console.warn('[ReqLens] chrome.devtools.inspectedWindow.eval not available')
               resolve('[Internal Error: DevTools API not available]')
               return
             }
 
             chrome.devtools.inspectedWindow.eval(code, (result, exceptionInfo) => {
               if (exceptionInfo) {
+                console.error('[ReqLens] Eval failed:', exceptionInfo)
                 if (exceptionInfo.isError && exceptionInfo.description) {
                   resolve(`[Eval Error]: ${exceptionInfo.description}`)
                 }
@@ -100,7 +113,13 @@ export function RequestDetail({ request }: RequestDetailProps) {
                 }
               }
               else {
-                resolve(result as string)
+                // 检查是否有脚本内部捕获的错误
+                if (result && typeof result === 'object' && '__error' in result) {
+                  resolve(`[Script Error]: ${(result as { __error: string }).__error}`)
+                }
+                else {
+                  resolve(result)
+                }
               }
             })
           })
@@ -109,13 +128,34 @@ export function RequestDetail({ request }: RequestDetailProps) {
         if (request.body) {
           const result = await executeScript(matchedRule.requestScript, request.body)
           if (mounted)
-            setDecryptedBody(result)
+            setDecryptedBody(typeof result === 'string' ? result : JSON.stringify(result, null, 2))
         }
 
         if (request.responseBody) {
           const result = await executeScript(matchedRule.responseScript, request.responseBody)
           if (mounted)
-            setDecryptedResponse(result)
+            setDecryptedResponse(typeof result === 'string' ? result : JSON.stringify(result, null, 2))
+        }
+
+        if (request.query && request.query.length > 0 && matchedRule.queryScript) {
+          const result = await executeScript(matchedRule.queryScript, request.query)
+          if (mounted) {
+            if (Array.isArray(result)) {
+              setDecryptedQuery(result as DecryptedQuery[])
+            }
+            else if (typeof result === 'string' && result.startsWith('[Eval Error]')) {
+              // 简单起见，如果不是数组，就不显示解密结果
+              console.warn('[ReqLens] Query decryption failed or returned non-array:', result)
+              setDecryptedQuery(null)
+            }
+            else {
+              setDecryptedQuery(null)
+            }
+          }
+        }
+        else {
+          if (mounted)
+            setDecryptedQuery(null)
         }
       }
       catch (err) {
@@ -156,30 +196,42 @@ export function RequestDetail({ request }: RequestDetailProps) {
         {/* Query Parameters */}
         {request.query && (
           <Section title="Query Parameters">
-            {Array.isArray(request.query)
-              ? (
-                  request.query.length > 0
-                    ? (
-                        request.query.map((q, i) => (
-                          // eslint-disable-next-line react/no-array-index-key
-                          <Row key={i} label={q.name} value={q.value} />
-                        ))
-                      )
-                    : (
-                        <div className="text-xs text-gray-400 italic">No query parameters</div>
-                      )
-                )
-              : (
-                // 如果不是数组，直接以 JSON 格式展示原始值
-                  <CodeBlock content={typeof request.query === 'string' ? request.query : JSON.stringify(request.query, null, 2)} />
-                )}
+            <Tabs defaultTab={decryptedQuery ? 'decrypted' : 'raw'}>
+              <Tab id="raw" label="Raw">
+                {Array.isArray(request.query)
+                  ? (
+                      request.query.length > 0
+                        ? (
+                            request.query.map((q, i) => (
+                              // eslint-disable-next-line react/no-array-index-key
+                              <Row key={i} label={q.name} value={q.value} />
+                            ))
+                          )
+                        : (
+                            <div className="text-xs text-gray-400 italic">No query parameters</div>
+                          )
+                    )
+                  : (
+                    // 如果不是数组，直接以 JSON 格式展示原始值
+                      <CodeBlock content={typeof request.query === 'string' ? request.query : JSON.stringify(request.query, null, 2)} />
+                    )}
+              </Tab>
+              {decryptedQuery && (
+                <Tab id="decrypted" label="Decrypted ✨">
+                  {decryptedQuery.map((q, i) => (
+                    // eslint-disable-next-line react/no-array-index-key
+                    <Row key={i} label={q.name} value={q.value} />
+                  ))}
+                </Tab>
+              )}
+            </Tabs>
           </Section>
         )}
 
         {/* Request Body */}
         {request.body && (
           <Section title="Request Payload">
-            <Tabs defaultTab="raw">
+            <Tabs defaultTab={decryptedBody ? 'decrypted' : 'raw'}>
               <Tab id="raw" label="Raw">
                 <CodeBlock content={request.body} />
               </Tab>
@@ -208,7 +260,7 @@ export function RequestDetail({ request }: RequestDetailProps) {
               </div>
             )}
           >
-            <Tabs defaultTab="raw">
+            <Tabs defaultTab={decryptedResponse ? 'decrypted' : 'raw'}>
               <Tab id="raw" label="Raw">
                 <CodeBlock content={request.responseBody} highlight={responseSearch} />
               </Tab>

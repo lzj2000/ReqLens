@@ -51,6 +51,24 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
       domainRegex: '',
       requestScript: DEFAULT_SCRIPT_TEMPLATE,
       responseScript: DEFAULT_SCRIPT_TEMPLATE,
+      queryScript: `// input: Array<{name: string, value: string}>
+// libraries: { CryptoJS }
+// return: Array<{name: string, value: string}>
+
+try {
+  // Example: 遍历解密
+  // return input.map(q => {
+  //   if (q.name === 'token') {
+  //     return { ...q, value: atob(q.value) };
+  //   }
+  //   return q;
+  // });
+  
+  return input;
+} catch (e) {
+  // 返回空数组或原始 input 可能会导致 UI 显示错误，建议返回包含错误信息的项
+  return input;
+}`,
       enabled: true,
     }
     setRules([...rules, newRule])
@@ -210,6 +228,23 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                           isDefaultRule(editForm.id) && 'opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-900',
                         )}
                         spellCheck={false}
+                      />
+                    </div>
+
+                    <div className="flex-1 flex flex-col min-h-0">
+                      <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">
+                        Query Params Decryption Script
+                      </label>
+                      <textarea
+                        value={editForm.queryScript || ''}
+                        onChange={e => setEditForm({ ...editForm, queryScript: e.target.value })}
+                        readOnly={isDefaultRule(editForm.id)}
+                        className={cn(
+                          'flex-1 p-2 font-mono text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:border-blue-500 outline-none resize-none',
+                          isDefaultRule(editForm.id) && 'opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-900',
+                        )}
+                        spellCheck={false}
+                        placeholder="// Script to decrypt query parameters..."
                       />
                     </div>
 

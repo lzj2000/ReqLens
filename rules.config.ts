@@ -20,6 +20,19 @@ export const defaultRules: DecryptionRule[] = [
   // } catch (e) {
   //   return input;
   // }
+  // `,
+  //   queryScript: `
+  // // Query Parameters 解密示例
+  // // input: Array<{name: string, value: string}>
+  // // return: Array<{name: string, value: string}>
+  // try {
+  //   return input.map(q => ({
+  //     name: q.name,
+  //     value: atob(q.value)
+  //   }));
+  // } catch (e) {
+  //   return input;
+  // }
   // `
   // }
 ]
