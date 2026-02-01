@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { defaultRules } from '../../../../rules.config'
 import { type DecryptionRule, getDecryptionRules, saveDecryptionRules } from '../../../shared/storage'
 import { cn } from '../../../shared/utils'
 
@@ -71,6 +72,11 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
     setEditForm({ ...rule })
   }
 
+  // 检查是否为默认规则
+  const isDefaultRule = (id: string) => {
+    return defaultRules.some(r => r.id === id)
+  }
+
   const handleUpdateRule = () => {
     if (!editForm)
       return
@@ -117,14 +123,20 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                       : 'hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300',
                   )}
                 >
-                  <span className="truncate flex-1 font-medium">{rule.domainRegex || 'New Rule'}</span>
+                  <span className="truncate flex-1 font-medium">
+                    {rule.domainRegex || 'New Rule'}
+                    {isDefaultRule(rule.id) && <span className="ml-2 text-xs text-gray-400 bg-gray-200 dark:bg-gray-700 px-1 rounded">Default</span>}
+                  </span>
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation()
                       handleDelete(rule.id)
                     }}
-                    className="opacity-0 group-hover:opacity-100 ml-2 text-red-500 hover:text-red-700"
+                    className={cn(
+                      'opacity-0 group-hover:opacity-100 ml-2 text-red-500 hover:text-red-700',
+                      isDefaultRule(rule.id) && 'hidden', // 默认规则不可删除
+                    )}
                   >
                     🗑
                   </button>
@@ -150,13 +162,18 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                         value={editForm.domainRegex}
                         onChange={e => setEditForm({ ...editForm, domainRegex: e.target.value })}
                         placeholder="e.g. api\.example\.com"
-                        className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:border-blue-500 outline-none"
+                        readOnly={isDefaultRule(editForm.id)}
+                        className={cn(
+                          'w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:border-blue-500 outline-none',
+                          isDefaultRule(editForm.id) && 'opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-900',
+                        )}
                       />
                       <div className="mt-1 flex items-center">
                         <input
                           type="checkbox"
                           id="rule-enabled"
                           checked={editForm.enabled}
+                          disabled={isDefaultRule(editForm.id)}
                           onChange={e => setEditForm({ ...editForm, enabled: e.target.checked })}
                           className="mr-2"
                         />
@@ -171,7 +188,11 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                       <textarea
                         value={editForm.requestScript}
                         onChange={e => setEditForm({ ...editForm, requestScript: e.target.value })}
-                        className="flex-1 p-2 font-mono text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:border-blue-500 outline-none resize-none"
+                        readOnly={isDefaultRule(editForm.id)}
+                        className={cn(
+                          'flex-1 p-2 font-mono text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:border-blue-500 outline-none resize-none',
+                          isDefaultRule(editForm.id) && 'opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-900',
+                        )}
                         spellCheck={false}
                       />
                     </div>
@@ -183,19 +204,30 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                       <textarea
                         value={editForm.responseScript}
                         onChange={e => setEditForm({ ...editForm, responseScript: e.target.value })}
-                        className="flex-1 p-2 font-mono text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:border-blue-500 outline-none resize-none"
+                        readOnly={isDefaultRule(editForm.id)}
+                        className={cn(
+                          'flex-1 p-2 font-mono text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:border-blue-500 outline-none resize-none',
+                          isDefaultRule(editForm.id) && 'opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-900',
+                        )}
                         spellCheck={false}
                       />
                     </div>
 
                     <div className="flex justify-end pt-2 border-t border-gray-100 dark:border-gray-800">
-                      <button
-                        type="button"
-                        onClick={handleUpdateRule}
-                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded transition-colors"
-                      >
-                        Confirm Changes
-                      </button>
+                      {!isDefaultRule(editForm.id) && (
+                        <button
+                          type="button"
+                          onClick={handleUpdateRule}
+                          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded transition-colors"
+                        >
+                          Confirm Changes
+                        </button>
+                      )}
+                      {isDefaultRule(editForm.id) && (
+                        <div className="text-xs text-gray-400 italic">
+                          Default rules are read-only.
+                        </div>
+                      )}
                     </div>
                   </div>
                 )
