@@ -16,7 +16,10 @@ const manifest = {
   action: {
     default_title: 'DevTools Demo',
   },
-} as const
+  permissions: [
+    'storage',
+  ],
+}
 
 export default defineConfig({
   plugins: [

@@ -1,7 +1,9 @@
 import type { NetworkRequestPayload } from '../../../shared/messaging'
-import React, { type JSX, type ReactNode, useState } from 'react'
+import React, { type ReactNode, useEffect, useState } from 'react'
+import { getDecryptionRules } from '../../../shared/storage'
+import { cn } from '../../../shared/utils'
 
-interface RequestDetailProps {
+export interface RequestDetailProps {
   request: NetworkRequestPayload | null
 }
 
@@ -16,6 +18,111 @@ function formatSize(bytes: number): string {
 
 export function RequestDetail({ request }: RequestDetailProps) {
   const [responseSearch, setResponseSearch] = useState('')
+  const [decryptedBody, setDecryptedBody] = useState<string | null>(null)
+  const [decryptedResponse, setDecryptedResponse] = useState<string | null>(null)
+
+  // 监听请求变化，尝试解密
+  useEffect(() => {
+    let mounted = true
+
+    if (!request) {
+      setDecryptedBody(null)
+      setDecryptedResponse(null)
+      return
+    }
+
+    const tryDecrypt = async () => {
+      try {
+        const rules = await getDecryptionRules()
+
+        const matchedRule = rules.find(r => r.enabled && new RegExp(r.domainRegex).test(request.url))
+
+        if (!matchedRule) {
+          setDecryptedBody(null)
+          setDecryptedResponse(null)
+          return
+        }
+
+        // 方案 D: chrome.devtools.inspectedWindow.eval
+        // 在目标页面上下文中执行解密逻辑
+
+        const executeScript = (script: string, payload: string): Promise<string> => {
+          return new Promise((resolve) => {
+            // 构造要执行的代码字符串
+            // 我们将 payload 和 script 包装在一个立即执行函数中，避免污染全局变量
+            // 注意：这里无法直接注入 CryptoJS 库，只能依赖页面已有的库或原生 JS
+            // 如果用户脚本需要 CryptoJS，页面必须已经加载了它，或者我们得想办法注入（比较复杂）
+
+            // 为了安全和避免转义问题，我们使用 JSON.stringify 传递数据
+            const code = `
+              (function() {
+                try {
+                  const input = ${JSON.stringify(payload)};
+                  const libraries = { 
+                    // 尝试从页面全局获取 CryptoJS，如果没有则为 undefined
+                    CryptoJS: window.CryptoJS 
+                  };
+                  
+                  // 用户脚本体
+                  // 我们将用户脚本包装在一个函数中
+                  const userFunc = new Function('input', 'libraries', ${JSON.stringify(script)});
+                  const result = userFunc(input, libraries);
+                  
+                  return typeof result === 'string' ? result : JSON.stringify(result);
+                } catch (e) {
+                  return '[Decryption Error]: ' + e.message;
+                }
+              })()
+            `
+
+            // 检查 API 是否可用（在非 DevTools 环境下不可用）
+            if (typeof chrome === 'undefined' || !chrome.devtools || !chrome.devtools.inspectedWindow) {
+              resolve('[Internal Error: DevTools API not available]')
+              return
+            }
+
+            chrome.devtools.inspectedWindow.eval(code, (result, exceptionInfo) => {
+              if (exceptionInfo) {
+                if (exceptionInfo.isError && exceptionInfo.description) {
+                  resolve(`[Eval Error]: ${exceptionInfo.description}`)
+                }
+                else if (exceptionInfo.value) {
+                  resolve(`[Eval Error]: ${exceptionInfo.value}`)
+                }
+                else {
+                  resolve('[Eval Error]: Unknown error')
+                }
+              }
+              else {
+                resolve(result as string)
+              }
+            })
+          })
+        }
+
+        if (request.body) {
+          const result = await executeScript(matchedRule.requestScript, request.body)
+          if (mounted)
+            setDecryptedBody(result)
+        }
+
+        if (request.responseBody) {
+          const result = await executeScript(matchedRule.responseScript, request.responseBody)
+          if (mounted)
+            setDecryptedResponse(result)
+        }
+      }
+      catch (err) {
+        console.error('[ReqLens] tryDecrypt failed:', err)
+      }
+    }
+
+    tryDecrypt()
+
+    return () => {
+      mounted = false
+    }
+  }, [request])
 
   if (!request) {
     return (
@@ -43,27 +150,39 @@ export function RequestDetail({ request }: RequestDetailProps) {
         {/* Query Parameters */}
         {request.query && (
           <Section title="Query Parameters">
-            {Array.isArray(request.query) ? (
-              request.query.length > 0
-                ? (
-                    request.query.map((q, i) => (
-                      <Row key={i} label={q.name} value={q.value} />
-                    ))
-                  )
-                : (
-                    <div className="text-xs text-gray-400 italic">No query parameters</div>
-                  )
-            ) : (
-              // 如果不是数组，直接以 JSON 格式展示原始值
-              <CodeBlock content={typeof request.query === 'string' ? request.query : JSON.stringify(request.query, null, 2)} />
-            )}
+            {Array.isArray(request.query)
+              ? (
+                  request.query.length > 0
+                    ? (
+                        request.query.map((q, i) => (
+                          // eslint-disable-next-line react/no-array-index-key
+                          <Row key={i} label={q.name} value={q.value} />
+                        ))
+                      )
+                    : (
+                        <div className="text-xs text-gray-400 italic">No query parameters</div>
+                      )
+                )
+              : (
+                // 如果不是数组，直接以 JSON 格式展示原始值
+                  <CodeBlock content={typeof request.query === 'string' ? request.query : JSON.stringify(request.query, null, 2)} />
+                )}
           </Section>
         )}
 
         {/* Request Body */}
         {request.body && (
           <Section title="Request Payload">
-            <CodeBlock content={request.body} />
+            <Tabs defaultTab="raw">
+              <Tab id="raw" label="Raw">
+                <CodeBlock content={request.body} />
+              </Tab>
+              {decryptedBody && (
+                <Tab id="decrypted" label="Decrypted ✨">
+                  <CodeBlock content={decryptedBody} />
+                </Tab>
+              )}
+            </Tabs>
           </Section>
         )}
 
@@ -83,7 +202,16 @@ export function RequestDetail({ request }: RequestDetailProps) {
               </div>
             )}
           >
-            <CodeBlock content={request.responseBody} highlight={responseSearch} />
+            <Tabs defaultTab="raw">
+              <Tab id="raw" label="Raw">
+                <CodeBlock content={request.responseBody} highlight={responseSearch} />
+              </Tab>
+              {decryptedResponse && (
+                <Tab id="decrypted" label="Decrypted ✨">
+                  <CodeBlock content={decryptedResponse} highlight={responseSearch} />
+                </Tab>
+              )}
+            </Tabs>
           </Section>
         )}
       </div>
@@ -165,4 +293,41 @@ function CodeBlock({ content, highlight }: { content: string, highlight?: string
       {displayContent}
     </pre>
   )
+}
+
+// 简单的 Tabs 组件
+function Tabs({ defaultTab, children }: { defaultTab: string, children: ReactNode }) {
+  const [activeTab, setActiveTab] = useState(defaultTab)
+
+  // 使用 React.Children.map 来避免直接操作 children 数组的风险
+  // eslint-disable-next-line react/no-children-to-array
+  const tabs = React.Children.toArray(children) as React.ReactElement[]
+  const activeContent = tabs.find(tab => tab.props.id === activeTab)?.props.children
+
+  return (
+    <div>
+      <div className="flex space-x-1 mb-2 border-b border-gray-200 dark:border-gray-700">
+        {tabs.map(tab => (
+          <button
+            type="button"
+            key={tab.props.id}
+            onClick={() => setActiveTab(tab.props.id)}
+            className={cn(
+              'px-3 py-1 text-xs font-medium border-b-2 transition-colors',
+              activeTab === tab.props.id
+                ? 'border-blue-500 text-blue-600 dark:text-blue-400'
+                : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300',
+            )}
+          >
+            {tab.props.label}
+          </button>
+        ))}
+      </div>
+      {activeContent}
+    </div>
+  )
+}
+
+function Tab({ children }: { id: string, label: string, children: ReactNode }) {
+  return <>{children}</>
 }

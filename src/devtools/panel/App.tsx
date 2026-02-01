@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { addMessageListener, DEVTOOLS_MESSAGE_TYPES, type NetworkRequestPayload } from '../../shared/messaging'
 import { RequestDetail } from './components/RequestDetail'
 import { RequestList } from './components/RequestList'
+import { SettingsModal } from './components/SettingsModal'
 import { SplitPane } from './components/SplitPane'
 
 /** Network 面板入口组件 */
@@ -10,6 +11,7 @@ export default function App() {
   const [requests, setRequests] = useState<NetworkRequestPayload[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [filterText, setFilterText] = useState('')
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false)
 
   // 挂载时订阅网络请求消息，卸载时自动取消
   useEffect(() => {
@@ -54,6 +56,14 @@ export default function App() {
         </div>
         <div className="flex-1" />
         <button
+          type="button"
+          onClick={() => setIsSettingsOpen(true)}
+          className="text-xs px-2 py-1 mr-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded text-gray-600 dark:text-gray-400"
+        >
+          ⚙️ Settings
+        </button>
+        <button
+          type="button"
           onClick={() => {
             setRequests([])
             setSelectedId(null)
@@ -74,6 +84,11 @@ export default function App() {
           <RequestDetail request={selectedRequest} />
         </SplitPane>
       </div>
+
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+      />
     </div>
   )
 }
