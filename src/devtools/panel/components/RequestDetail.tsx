@@ -35,7 +35,14 @@ export function RequestDetail({ request }: RequestDetailProps) {
       try {
         const rules = await getDecryptionRules()
 
-        const matchedRule = rules.find(r => r.enabled && new RegExp(r.domainRegex).test(request.url))
+        // 1. 找出所有匹配且启用的规则
+        const matchedRules = rules.filter(r => r.enabled && new RegExp(r.domainRegex).test(request.url))
+        
+        // 2. 按正则长度降序排序（越长越优先）
+        matchedRules.sort((a, b) => b.domainRegex.length - a.domainRegex.length)
+        
+        // 3. 取第一个
+        const matchedRule = matchedRules[0]
 
         if (!matchedRule) {
           setDecryptedBody(null)
@@ -43,7 +50,6 @@ export function RequestDetail({ request }: RequestDetailProps) {
           return
         }
 
-        // 方案 D: chrome.devtools.inspectedWindow.eval
         // 在目标页面上下文中执行解密逻辑
 
         const executeScript = (script: string, payload: string): Promise<string> => {
