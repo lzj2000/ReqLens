@@ -27,6 +27,8 @@ export function RequestDetail({ request }: RequestDetailProps) {
   const [decryptedResponse, setDecryptedResponse] = useState<string | null>(null)
   const [decryptedQuery, setDecryptedQuery] = useState<DecryptedQuery[] | null>(null)
 
+  const cryptoJsCdnUrl = 'https://cdn.jsdelivr.net/npm/crypto-js@4.0.0/crypto-js.min.js'
+
   // 监听请求变化，尝试解密
   useEffect(() => {
     let mounted = true
@@ -60,59 +62,126 @@ export function RequestDetail({ request }: RequestDetailProps) {
 
         // 在目标页面上下文中执行解密逻辑
 
-        const executeScript = (script: string, payload: any): Promise<any> => {
+        const executeScript = (script: string, payload: unknown): Promise<unknown> => {
           return new Promise((resolve) => {
             // 构造要执行的代码字符串
             // 我们将 payload 和 script 包装在一个立即执行函数中，避免污染全局变量
-            // 注意：这里无法直接注入 CryptoJS 库，只能依赖页面已有的库或原生 JS
-            // 如果用户脚本需要 CryptoJS，页面必须已经加载了它，或者我们得想办法注入（比较复杂）
-
+            // 如果用户脚本引用 CryptoJS，则尝试向目标页面注入（受页面 CSP/网络影响，可能失败）
             // 为了安全和避免转义问题，我们使用 JSON.stringify 传递数据
-            const code = `
-              (function() {
-                try {
-                  const input = ${JSON.stringify(payload)};
-                  const libraries = { 
-                    // 尝试从页面全局获取 CryptoJS，如果没有则为 undefined
-                    CryptoJS: window.CryptoJS 
-                  };
-                  
-                  // 用户脚本体
-                  // 我们将用户脚本包装在一个函数中
-                  const userFunc = new Function('input', 'libraries', ${JSON.stringify(script)});
-                  const result = userFunc(input, libraries);
-                  
-                  // 对于对象/数组，直接返回（eval 会自动序列化基本类型，但对于复杂对象可能需要 stringify）
-                  // 这里的 result 会被 chrome.devtools API 序列化传回
-                  return result; 
-                } catch (e) {
-                  // 如果是对象/数组解密失败，返回特定错误结构以便前端判断
-                  return { __error: e.message };
-                }
-              })()
-            `
+            const maxRetries = 30
+            const retryDelayMs = 100
+            const shouldInjectCryptoJS = /\bCryptoJS\b/.test(script)
 
-            // 检查 API 是否可用（在非 DevTools 环境下不可用）
-            if (typeof chrome === 'undefined' || !chrome.devtools || !chrome.devtools.inspectedWindow) {
-              console.warn('[ReqLens] chrome.devtools.inspectedWindow.eval not available')
-              resolve('[Internal Error: DevTools API not available]')
-              return
+            const buildCode = () => {
+              const cryptoInjection = shouldInjectCryptoJS
+                ? `
+                  const ensureCryptoJS = () => {
+                    // 目标：让用户脚本在“CryptoJS 已就绪”时再执行；否则返回重试信号交给面板侧轮询
+                    if (window.CryptoJS)
+                      return window.CryptoJS
+
+                    if (window.__reqlens_cryptojs_state === 'failed') {
+                      // 注入失败通常由 CSP/网络/拦截导致，这里直接转成可识别的错误结构，避免无限重试
+                      return { __reqlens_internal_error: 'CryptoJS 加载失败（可能被 CSP 阻止或网络不可用）' }
+                    }
+
+                    if (window.__reqlens_cryptojs_state !== 'loading') {
+                      try {
+                        // 用页面全局状态去重，避免多次 eval 触发重复插入 script
+                        window.__reqlens_cryptojs_state = 'loading'
+
+                        const existingScript = document.getElementById('__reqlens_cryptojs_script__')
+                        if (!existingScript) {
+                          const scriptEl = document.createElement('script')
+                          scriptEl.id = '__reqlens_cryptojs_script__'
+                          scriptEl.src = ${JSON.stringify(cryptoJsCdnUrl)}
+                          scriptEl.async = true
+                          scriptEl.onload = () => {
+                            // 只标记 loaded；真正可用仍以 window.CryptoJS 是否存在为准
+                            window.__reqlens_cryptojs_state = 'loaded'
+                          }
+                          scriptEl.onerror = () => {
+                            window.__reqlens_cryptojs_state = 'failed'
+                          }
+                          const container = document.head || document.documentElement
+                          container.appendChild(scriptEl)
+                        }
+                      }
+                      catch {}
+                    }
+
+                    // CryptoJS 尚未可用：让面板侧稍后重试（避免在当前 eval 里同步等待/阻塞）
+                    return { __reqlens_internal_retry: true }
+                  }
+
+                  const ensured = ensureCryptoJS()
+                  if (ensured && typeof ensured === 'object' && '__reqlens_internal_error' in ensured)
+                    return { __error: ensured.__reqlens_internal_error }
+
+                  if (ensured && typeof ensured === 'object' && '__reqlens_internal_retry' in ensured)
+                    return { __reqlens_internal_retry: true }
+                `
+                : ''
+
+              const librariesSnippet = shouldInjectCryptoJS
+                ? 'const libraries = { CryptoJS: window.CryptoJS };'
+                : 'const libraries = {};'
+
+              return `
+                (function() {
+                  try {
+                    const input = ${JSON.stringify(payload)};
+                    ${cryptoInjection}
+                    ${librariesSnippet}
+
+                    // 用户脚本体
+                    // 我们将用户脚本包装在一个函数中
+                    const userFunc = new Function('input', 'libraries', ${JSON.stringify(script)});
+                    const result = userFunc(input, libraries);
+
+                    // 对于对象/数组，直接返回（eval 会自动序列化基本类型，但对于复杂对象可能需要 stringify）
+                    // 这里的 result 会被 chrome.devtools API 序列化传回
+                    return result;
+                  } catch (e) {
+                    // 如果是对象/数组解密失败，返回特定错误结构以便前端判断
+                    return { __error: e.message };
+                  }
+                })()
+              `
             }
 
-            chrome.devtools.inspectedWindow.eval(code, (result, exceptionInfo) => {
-              if (exceptionInfo) {
-                console.error('[ReqLens] Eval failed:', exceptionInfo)
-                if (exceptionInfo.isError && exceptionInfo.description) {
-                  resolve(`[Eval Error]: ${exceptionInfo.description}`)
-                }
-                else if (exceptionInfo.value) {
-                  resolve(`[Eval Error]: ${exceptionInfo.value}`)
-                }
-                else {
-                  resolve('[Eval Error]: Unknown error')
-                }
+            const runEval = (attempt: number) => {
+              // 检查 API 是否可用（在非 DevTools 环境下不可用）
+              if (typeof chrome === 'undefined' || !chrome.devtools || !chrome.devtools.inspectedWindow) {
+                console.warn('[ReqLens] chrome.devtools.inspectedWindow.eval not available')
+                resolve('[Internal Error: DevTools API not available]')
+                return
               }
-              else {
+
+              chrome.devtools.inspectedWindow.eval(buildCode(), (result, exceptionInfo) => {
+                if (exceptionInfo) {
+                  console.error('[ReqLens] Eval failed:', exceptionInfo)
+                  if (exceptionInfo.isError && exceptionInfo.description) {
+                    resolve(`[Eval Error]: ${exceptionInfo.description}`)
+                  }
+                  else if (exceptionInfo.value) {
+                    resolve(`[Eval Error]: ${exceptionInfo.value}`)
+                  }
+                  else {
+                    resolve('[Eval Error]: Unknown error')
+                  }
+                  return
+                }
+
+                if (result && typeof result === 'object' && '__reqlens_internal_retry' in result) {
+                  if (attempt >= maxRetries) {
+                    resolve('[Script Error]: CryptoJS 加载超时')
+                    return
+                  }
+                  setTimeout(() => runEval(attempt + 1), retryDelayMs)
+                  return
+                }
+
                 // 检查是否有脚本内部捕获的错误
                 if (result && typeof result === 'object' && '__error' in result) {
                   resolve(`[Script Error]: ${(result as { __error: string }).__error}`)
@@ -120,8 +189,10 @@ export function RequestDetail({ request }: RequestDetailProps) {
                 else {
                   resolve(result)
                 }
-              }
-            })
+              })
+            }
+
+            runEval(0)
           })
         }
 

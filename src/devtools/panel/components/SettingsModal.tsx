@@ -52,22 +52,39 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
       requestScript: DEFAULT_SCRIPT_TEMPLATE,
       responseScript: DEFAULT_SCRIPT_TEMPLATE,
       queryScript: `// input: Array<{name: string, value: string}>
-// libraries: { CryptoJS }
+// libraries: { CryptoJS?: any }
 // return: Array<{name: string, value: string}>
+//
+// 约束：必须返回数组，否则 UI 不展示解密结果
+// 说明：当脚本中引用到 CryptoJS（例如 libraries.CryptoJS）时，会尝试向目标页面注入并自动重试几秒；
+//      若目请标站点 CSP/网络阻止注入，libraries.CryptoJS 可能不存在，自行兜底
 
 try {
-  // Example: 遍历解密
-  // return input.map(q => {
+  // Example 1: 仅对某个字段做 base64 解码
+  // return input.map((q) => {
   //   if (q.name === 'token') {
-  //     return { ...q, value: atob(q.value) };
+  //     return { ...q, value: atob(q.value) }
   //   }
-  //   return q;
-  // });
-  
-  return input;
+  //   return q
+  // })
+
+  // Example 2: 使用 CryptoJS（注入可能失败，请先判断）
+  // if (!libraries.CryptoJS) {
+  //   return [{ name: '__error', value: 'CryptoJS 不可用（可能被 CSP/网络阻止）' }]
+  // }
+  // return input.map((q) => {
+  //   if (q.name === 'token') {
+  //     const bytes = libraries.CryptoJS.AES.decrypt(q.value, 'secret-key')
+  //     const plain = bytes.toString(libraries.CryptoJS.enc.Utf8)
+  //     return { ...q, value: plain }
+  //   }
+  //   return q
+  // })
+
+  return input
 } catch (e) {
-  // 返回空数组或原始 input 可能会导致 UI 显示错误，建议返回包含错误信息的项
-  return input;
+  // 建议把错误转成一个“可展示”的项，避免静默失败
+  return [{ name: '__error', value: String(e && e.message ? e.message : e) }]
 }`,
       enabled: true,
     }
