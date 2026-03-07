@@ -1,6 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { defaultRules } from '../../../../rules.config'
-import { type DecryptionRule, getDecryptionRules, saveDecryptionRules } from '../../../shared/storage'
+import { DEVTOOLS_MESSAGE_TYPES, sendMessage } from '../../../shared/messaging'
+import {
+  type DecryptionRule,
+  DEFAULT_MOCK_RULE,
+  getDecryptionRules,
+  getMockGlobalEnabled,
+  getMockRules,
+  type MockMethod,
+  type MockRule,
+  saveDecryptionRules,
+  saveMockGlobalEnabled,
+  saveMockRules,
+} from '../../../shared/storage'
 import { cn } from '../../../shared/utils'
 
 interface SettingsModalProps {
@@ -8,117 +20,238 @@ interface SettingsModalProps {
   onClose: () => void
 }
 
+/** 解密脚本模板 */
 const DEFAULT_SCRIPT_TEMPLATE = `// input: string (encrypted content)
 // libraries: { CryptoJS }
 // return: string (decrypted content)
 
 try {
-  // Example: AES Decryption
-  // const bytes = libraries.CryptoJS.AES.decrypt(input, 'secret-key');
-  // return bytes.toString(libraries.CryptoJS.enc.Utf8);
-  
   return input;
 } catch (e) {
   return 'Error: ' + e.message;
 }`
 
+/** Query 脚本模板 */
+const DEFAULT_QUERY_SCRIPT_TEMPLATE = `// input: Array<{name: string, value: string}>
+// libraries: { CryptoJS?: any }
+// return: Array<{name: string, value: string}>
+
+try {
+  return input
+} catch (e) {
+  return [{ name: '__error', value: String(e && e.message ? e.message : e) }]
+}`
+
+/** Mock 方法选项 */
+const MOCK_METHOD_OPTIONS: MockMethod[] = ['ALL', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']
+
+/**
+ * 设置弹窗组件
+ */
 export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
-  const [rules, setRules] = useState<DecryptionRule[]>([])
-  const [editingId, setEditingId] = useState<string | null>(null)
+  /** 解密规则列表状态 */
+  const [decryptionRules, setDecryptionRules] = useState<DecryptionRule[]>([])
+  /** Mock 规则列表状态 */
+  const [mockRules, setMockRules] = useState<MockRule[]>([])
+  /** Mock 全局开关状态 */
+  const [isMockGlobalEnabled, setIsMockGlobalEnabled] = useState(false)
 
-  // 临时编辑状态
-  const [editForm, setEditForm] = useState<DecryptionRule | null>(null)
+  /** 当前编辑中的解密规则 ID */
+  const [editingDecryptionId, setEditingDecryptionId] = useState<string | null>(null)
+  /** 当前编辑中的解密规则草稿 */
+  const [decryptionEditForm, setDecryptionEditForm] = useState<DecryptionRule | null>(null)
 
-  const loadRules = async () => {
-    const storedRules = await getDecryptionRules()
-    setRules(storedRules)
+  /** 当前编辑中的 Mock 规则 ID */
+  const [editingMockId, setEditingMockId] = useState<string | null>(null)
+  /** 当前编辑中的 Mock 规则草稿 */
+  const [mockEditForm, setMockEditForm] = useState<MockRule | null>(null)
+
+  /** Mock 规则输入校验错误 */
+  const [mockValidationError, setMockValidationError] = useState('')
+
+  /**
+   * 判断规则是否为默认解密规则
+   */
+  const isDefaultRule = (id: string) => {
+    return defaultRules.some(rule => rule.id === id)
+  }
+
+  /**
+   * 加载所有设置数据
+   */
+  const loadAllSettings = async () => {
+    const [storedDecryptionRules, storedMockRules, mockGlobalEnabled] = await Promise.all([
+      getDecryptionRules(),
+      getMockRules(),
+      getMockGlobalEnabled(),
+    ])
+
+    setDecryptionRules(storedDecryptionRules)
+    setMockRules(storedMockRules)
+    setIsMockGlobalEnabled(mockGlobalEnabled)
   }
 
   useEffect(() => {
     if (isOpen) {
-      loadRules()
+      void loadAllSettings()
     }
   }, [isOpen])
 
-  const handleSave = async () => {
-    await saveDecryptionRules(rules)
-    onClose()
-  }
-
-  const handleAddNew = () => {
-    const newRule: DecryptionRule = {
+  /**
+   * 生成新的解密规则
+   */
+  const buildNewDecryptionRule = (): DecryptionRule => {
+    return {
       id: crypto.randomUUID(),
       domainRegex: '',
       requestScript: DEFAULT_SCRIPT_TEMPLATE,
       responseScript: DEFAULT_SCRIPT_TEMPLATE,
-      queryScript: `// input: Array<{name: string, value: string}>
-// libraries: { CryptoJS?: any }
-// return: Array<{name: string, value: string}>
-//
-// 约束：必须返回数组，否则 UI 不展示解密结果
-// 说明：当脚本中引用到 CryptoJS（例如 libraries.CryptoJS）时，会尝试向目标页面注入并自动重试几秒；
-//      若目请标站点 CSP/网络阻止注入，libraries.CryptoJS 可能不存在，自行兜底
-
-try {
-  // Example 1: 仅对某个字段做 base64 解码
-  // return input.map((q) => {
-  //   if (q.name === 'token') {
-  //     return { ...q, value: atob(q.value) }
-  //   }
-  //   return q
-  // })
-
-  // Example 2: 使用 CryptoJS（注入可能失败，请先判断）
-  // if (!libraries.CryptoJS) {
-  //   return [{ name: '__error', value: 'CryptoJS 不可用（可能被 CSP/网络阻止）' }]
-  // }
-  // return input.map((q) => {
-  //   if (q.name === 'token') {
-  //     const bytes = libraries.CryptoJS.AES.decrypt(q.value, 'secret-key')
-  //     const plain = bytes.toString(libraries.CryptoJS.enc.Utf8)
-  //     return { ...q, value: plain }
-  //   }
-  //   return q
-  // })
-
-  return input
-} catch (e) {
-  // 建议把错误转成一个“可展示”的项，避免静默失败
-  return [{ name: '__error', value: String(e && e.message ? e.message : e) }]
-}`,
+      queryScript: DEFAULT_QUERY_SCRIPT_TEMPLATE,
       enabled: true,
     }
-    setRules([...rules, newRule])
-    setEditingId(newRule.id)
-    setEditForm(newRule)
   }
 
-  const handleDelete = (id: string) => {
-    const newRules = rules.filter(r => r.id !== id)
-    setRules(newRules)
-    if (editingId === id) {
-      setEditingId(null)
-      setEditForm(null)
+  /**
+   * 生成新的 Mock 规则
+   */
+  const buildNewMockRule = (): MockRule => {
+    return {
+      id: crypto.randomUUID(),
+      ...DEFAULT_MOCK_RULE,
     }
   }
 
-  const handleEdit = (rule: DecryptionRule) => {
-    setEditingId(rule.id)
-    setEditForm({ ...rule })
+  /**
+   * 校验当前 Mock 规则草稿
+   */
+  const validateMockRule = (rule: MockRule): string => {
+    if (!rule.requestPath.trim()) {
+      return 'Request Path 不能为空'
+    }
+
+    if (rule.status < 100 || rule.status > 599) {
+      return 'Status 必须在 100 ~ 599 之间'
+    }
+
+    if (rule.latencyMs < 0 || rule.latencyMs > 30000) {
+      return 'Latency 必须在 0 ~ 30000 ms 之间'
+    }
+
+    if (rule.pageUrlRegex.trim()) {
+      try {
+        // 仅做语法校验，后续匹配时仍会安全 try/catch
+        const regexForValidation = new RegExp(rule.pageUrlRegex)
+        if (!regexForValidation) {
+          return 'Page URL Regex 格式不合法'
+        }
+      }
+      catch {
+        return 'Page URL Regex 格式不合法'
+      }
+    }
+
+    return ''
   }
 
-  // 检查是否为默认规则
-  const isDefaultRule = (id: string) => {
-    return defaultRules.some(r => r.id === id)
+  /**
+   * 是否可以提交当前 Mock 草稿
+   */
+  const canSaveMockEdit = useMemo(() => {
+    if (!mockEditForm) {
+      return false
+    }
+
+    return !mockValidationError
+  }, [mockEditForm, mockValidationError])
+
+  /**
+   * 保存所有设置并通知 background 刷新
+   */
+  const handleSaveAllSettings = async () => {
+    await Promise.all([
+      saveDecryptionRules(decryptionRules),
+      saveMockRules(mockRules),
+      saveMockGlobalEnabled(isMockGlobalEnabled),
+    ])
+
+    sendMessage(DEVTOOLS_MESSAGE_TYPES.MOCK_CONFIG_CHANGED, null)
+    onClose()
   }
 
-  const handleUpdateRule = () => {
-    if (!editForm)
+  /**
+   * 添加新的解密规则
+   */
+  const handleAddDecryptionRule = () => {
+    const newRule = buildNewDecryptionRule()
+    setDecryptionRules(prev => [...prev, newRule])
+    setEditingDecryptionId(newRule.id)
+    setDecryptionEditForm(newRule)
+  }
+
+  /**
+   * 添加新的 Mock 规则
+   */
+  const handleAddMockRule = () => {
+    const newRule = buildNewMockRule()
+    setMockRules(prev => [...prev, newRule])
+    setEditingMockId(newRule.id)
+    setMockEditForm(newRule)
+    setMockValidationError('')
+  }
+
+  /**
+   * 更新解密规则草稿到列表
+   */
+  const handleConfirmDecryptionRule = () => {
+    if (!decryptionEditForm) {
       return
-    const newRules = rules.map(r => r.id === editForm.id ? editForm : r)
-    setRules(newRules)
-    setEditingId(null)
-    setEditForm(null)
+    }
+
+    setDecryptionRules(prev => prev.map(rule => rule.id === decryptionEditForm.id ? decryptionEditForm : rule))
+    setEditingDecryptionId(null)
+    setDecryptionEditForm(null)
+  }
+
+  /**
+   * 更新 Mock 规则草稿到列表
+   */
+  const handleConfirmMockRule = () => {
+    if (!mockEditForm) {
+      return
+    }
+
+    const validationError = validateMockRule(mockEditForm)
+    setMockValidationError(validationError)
+    if (validationError) {
+      return
+    }
+
+    setMockRules(prev => prev.map(rule => rule.id === mockEditForm.id ? mockEditForm : rule))
+    setEditingMockId(null)
+    setMockEditForm(null)
+  }
+
+  /**
+   * 删除解密规则
+   */
+  const handleDeleteDecryptionRule = (id: string) => {
+    setDecryptionRules(prev => prev.filter(rule => rule.id !== id))
+    if (editingDecryptionId === id) {
+      setEditingDecryptionId(null)
+      setDecryptionEditForm(null)
+    }
+  }
+
+  /**
+   * 删除 Mock 规则
+   */
+  const handleDeleteMockRule = (id: string) => {
+    setMockRules(prev => prev.filter(rule => rule.id !== id))
+    if (editingMockId === id) {
+      setEditingMockId(null)
+      setMockEditForm(null)
+      setMockValidationError('')
+    }
   }
 
   if (!isOpen)
@@ -126,169 +259,195 @@ try {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="w-full max-w-4xl h-[80vh] bg-white dark:bg-gray-900 rounded-lg shadow-xl flex flex-col overflow-hidden border border-gray-200 dark:border-gray-700">
+      <div className="w-full max-w-6xl h-[86vh] bg-white dark:bg-gray-900 rounded-lg shadow-xl flex flex-col overflow-hidden border border-gray-200 dark:border-gray-700">
         <div className="h-12 flex-none flex items-center justify-between px-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800">
-          <h2 className="font-bold text-gray-900 dark:text-gray-100">Decryption Settings</h2>
+          <h2 className="font-bold text-gray-900 dark:text-gray-100">ReqLens Settings</h2>
           <button type="button" onClick={onClose} className="text-gray-500 hover:text-gray-700 dark:hover:text-gray-300">
             ✕
           </button>
         </div>
 
-        <div className="flex-1 flex overflow-hidden">
-          {/* 左侧列表 */}
-          <div className="w-64 border-r border-gray-200 dark:border-gray-700 flex flex-col bg-gray-50 dark:bg-gray-800">
-            <div className="p-2 border-b border-gray-200 dark:border-gray-700">
-              <button
-                type="button"
-                onClick={handleAddNew}
-                className="w-full py-1.5 px-3 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded transition-colors"
-              >
-                + Add Rule
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-2 space-y-1">
-              {rules.map(rule => (
-                <div
-                  key={rule.id}
-                  onClick={() => handleEdit(rule)}
-                  className={cn(
-                    'flex items-center justify-between px-3 py-2 rounded cursor-pointer text-xs group',
-                    editingId === rule.id
-                      ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300'
-                      : 'hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300',
-                  )}
-                >
-                  <span className="truncate flex-1 font-medium">
-                    {rule.domainRegex || 'New Rule'}
-                    {isDefaultRule(rule.id) && <span className="ml-2 text-xs text-gray-400 bg-gray-200 dark:bg-gray-700 px-1 rounded">Default</span>}
-                  </span>
+        <div className="flex-1 grid grid-cols-2 overflow-hidden divide-x divide-gray-200 dark:divide-gray-700">
+          <RuleEditorPanel<DecryptionRule>
+            title="Decryption Rules"
+            addLabel="+ Add Decryption Rule"
+            items={decryptionRules}
+            editingId={editingDecryptionId}
+            onAdd={handleAddDecryptionRule}
+            onEdit={(rule) => {
+              setEditingDecryptionId(rule.id)
+              setDecryptionEditForm({ ...rule })
+            }}
+            onDelete={handleDeleteDecryptionRule}
+            itemLabel={rule => rule.domainRegex || 'New Rule'}
+            itemReadonly={rule => isDefaultRule(rule.id)}
+            renderForm={() => decryptionEditForm && (
+              <div className="h-full flex flex-col gap-3">
+                <InputField
+                  label="Domain Regex"
+                  value={decryptionEditForm.domainRegex}
+                  readOnly={isDefaultRule(decryptionEditForm.id)}
+                  onChange={value => setDecryptionEditForm({ ...decryptionEditForm, domainRegex: value })}
+                />
+
+                <CheckboxField
+                  label="Enable this rule"
+                  checked={decryptionEditForm.enabled}
+                  disabled={isDefaultRule(decryptionEditForm.id)}
+                  onChange={checked => setDecryptionEditForm({ ...decryptionEditForm, enabled: checked })}
+                />
+
+                <TextareaField
+                  label="Request Decryption Script"
+                  value={decryptionEditForm.requestScript}
+                  readOnly={isDefaultRule(decryptionEditForm.id)}
+                  onChange={value => setDecryptionEditForm({ ...decryptionEditForm, requestScript: value })}
+                />
+
+                <TextareaField
+                  label="Response Decryption Script"
+                  value={decryptionEditForm.responseScript}
+                  readOnly={isDefaultRule(decryptionEditForm.id)}
+                  onChange={value => setDecryptionEditForm({ ...decryptionEditForm, responseScript: value })}
+                />
+
+                <TextareaField
+                  label="Query Params Decryption Script"
+                  value={decryptionEditForm.queryScript || ''}
+                  readOnly={isDefaultRule(decryptionEditForm.id)}
+                  onChange={value => setDecryptionEditForm({ ...decryptionEditForm, queryScript: value })}
+                />
+
+                {!isDefaultRule(decryptionEditForm.id) && (
                   <button
                     type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      handleDelete(rule.id)
-                    }}
-                    className={cn(
-                      'opacity-0 group-hover:opacity-100 ml-2 text-red-500 hover:text-red-700',
-                      isDefaultRule(rule.id) && 'hidden', // 默认规则不可删除
-                    )}
+                    onClick={handleConfirmDecryptionRule}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded transition-colors self-end"
                   >
-                    🗑
+                    Confirm Changes
                   </button>
-                </div>
-              ))}
-              {rules.length === 0 && (
-                <div className="text-center text-gray-400 text-xs py-4">No rules defined</div>
-              )}
-            </div>
-          </div>
-
-          {/* 右侧编辑区 */}
-          <div className="flex-1 flex flex-col bg-white dark:bg-gray-900">
-            {editForm
-              ? (
-                  <div className="flex-1 flex flex-col p-4 space-y-4 overflow-y-auto">
-                    <div>
-                      <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">
-                        Domain Regex
-                      </label>
-                      <input
-                        type="text"
-                        value={editForm.domainRegex}
-                        onChange={e => setEditForm({ ...editForm, domainRegex: e.target.value })}
-                        placeholder="e.g. api\.example\.com"
-                        readOnly={isDefaultRule(editForm.id)}
-                        className={cn(
-                          'w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:border-blue-500 outline-none',
-                          isDefaultRule(editForm.id) && 'opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-900',
-                        )}
-                      />
-                      <div className="mt-1 flex items-center">
-                        <input
-                          type="checkbox"
-                          id="rule-enabled"
-                          checked={editForm.enabled}
-                          disabled={isDefaultRule(editForm.id)}
-                          onChange={e => setEditForm({ ...editForm, enabled: e.target.checked })}
-                          className="mr-2"
-                        />
-                        <label htmlFor="rule-enabled" className="text-xs text-gray-500">Enable this rule</label>
-                      </div>
-                    </div>
-
-                    <div className="flex-1 flex flex-col min-h-0">
-                      <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">
-                        Request Decryption Script
-                      </label>
-                      <textarea
-                        value={editForm.requestScript}
-                        onChange={e => setEditForm({ ...editForm, requestScript: e.target.value })}
-                        readOnly={isDefaultRule(editForm.id)}
-                        className={cn(
-                          'flex-1 p-2 font-mono text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:border-blue-500 outline-none resize-none',
-                          isDefaultRule(editForm.id) && 'opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-900',
-                        )}
-                        spellCheck={false}
-                      />
-                    </div>
-
-                    <div className="flex-1 flex flex-col min-h-0">
-                      <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">
-                        Response Decryption Script
-                      </label>
-                      <textarea
-                        value={editForm.responseScript}
-                        onChange={e => setEditForm({ ...editForm, responseScript: e.target.value })}
-                        readOnly={isDefaultRule(editForm.id)}
-                        className={cn(
-                          'flex-1 p-2 font-mono text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:border-blue-500 outline-none resize-none',
-                          isDefaultRule(editForm.id) && 'opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-900',
-                        )}
-                        spellCheck={false}
-                      />
-                    </div>
-
-                    <div className="flex-1 flex flex-col min-h-0">
-                      <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">
-                        Query Params Decryption Script
-                      </label>
-                      <textarea
-                        value={editForm.queryScript || ''}
-                        onChange={e => setEditForm({ ...editForm, queryScript: e.target.value })}
-                        readOnly={isDefaultRule(editForm.id)}
-                        className={cn(
-                          'flex-1 p-2 font-mono text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:border-blue-500 outline-none resize-none',
-                          isDefaultRule(editForm.id) && 'opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-900',
-                        )}
-                        spellCheck={false}
-                        placeholder="// Script to decrypt query parameters..."
-                      />
-                    </div>
-
-                    <div className="flex justify-end pt-2 border-t border-gray-100 dark:border-gray-800">
-                      {!isDefaultRule(editForm.id) && (
-                        <button
-                          type="button"
-                          onClick={handleUpdateRule}
-                          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded transition-colors"
-                        >
-                          Confirm Changes
-                        </button>
-                      )}
-                      {isDefaultRule(editForm.id) && (
-                        <div className="text-xs text-gray-400 italic">
-                          Default rules are read-only.
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )
-              : (
-                  <div className="flex-1 flex items-center justify-center text-gray-400 text-sm">
-                    Select a rule to edit
-                  </div>
                 )}
-          </div>
+              </div>
+            )}
+          />
+
+          <RuleEditorPanel<MockRule>
+            title="Mock Rules"
+            addLabel="+ Add Mock Rule"
+            items={mockRules}
+            editingId={editingMockId}
+            onAdd={handleAddMockRule}
+            onEdit={(rule) => {
+              setEditingMockId(rule.id)
+              setMockEditForm({ ...rule })
+              setMockValidationError('')
+            }}
+            onDelete={handleDeleteMockRule}
+            itemLabel={rule => rule.requestPath || 'New Mock Rule'}
+            itemReadonly={() => false}
+            panelTop={(
+              <CheckboxField
+                label="Enable Mock Globally"
+                checked={isMockGlobalEnabled}
+                onChange={setIsMockGlobalEnabled}
+              />
+            )}
+            renderForm={() => mockEditForm && (
+              <div className="h-full flex flex-col gap-3">
+                <InputField
+                  label="Page URL Regex (optional)"
+                  value={mockEditForm.pageUrlRegex}
+                  onChange={(value) => {
+                    const nextRule = { ...mockEditForm, pageUrlRegex: value }
+                    setMockEditForm(nextRule)
+                    setMockValidationError(validateMockRule(nextRule))
+                  }}
+                />
+
+                <InputField
+                  label="Request Path (origin + pathname)"
+                  value={mockEditForm.requestPath}
+                  onChange={(value) => {
+                    const nextRule = { ...mockEditForm, requestPath: value }
+                    setMockEditForm(nextRule)
+                    setMockValidationError(validateMockRule(nextRule))
+                  }}
+                />
+
+                <SelectField
+                  label="Method"
+                  value={mockEditForm.method}
+                  options={MOCK_METHOD_OPTIONS}
+                  onChange={(value) => {
+                    setMockEditForm({ ...mockEditForm, method: value as MockMethod })
+                  }}
+                />
+
+                <div className="grid grid-cols-2 gap-2">
+                  <NumberField
+                    label="Status"
+                    value={mockEditForm.status}
+                    min={100}
+                    max={599}
+                    onChange={(value) => {
+                      const nextRule = { ...mockEditForm, status: value }
+                      setMockEditForm(nextRule)
+                      setMockValidationError(validateMockRule(nextRule))
+                    }}
+                  />
+                  <NumberField
+                    label="Latency (ms)"
+                    value={mockEditForm.latencyMs}
+                    min={0}
+                    max={30000}
+                    onChange={(value) => {
+                      const nextRule = { ...mockEditForm, latencyMs: value }
+                      setMockEditForm(nextRule)
+                      setMockValidationError(validateMockRule(nextRule))
+                    }}
+                  />
+                </div>
+
+                <TextareaField
+                  label="Response Body"
+                  value={mockEditForm.responseBody}
+                  onChange={(value) => {
+                    setMockEditForm({ ...mockEditForm, responseBody: value })
+                  }}
+                />
+
+                <div className="text-xs text-gray-500 dark:text-gray-400">
+                  Hit Count:
+                  {' '}
+                  <span className="font-semibold">{mockEditForm.hitCount}</span>
+                </div>
+
+                <CheckboxField
+                  label="Enable this rule"
+                  checked={mockEditForm.enabled}
+                  onChange={(checked) => {
+                    setMockEditForm({ ...mockEditForm, enabled: checked })
+                  }}
+                />
+
+                {mockValidationError && (
+                  <div className="text-xs text-red-500">{mockValidationError}</div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={!canSaveMockEdit}
+                  onClick={handleConfirmMockRule}
+                  className={cn(
+                    'px-4 py-2 text-white text-sm font-medium rounded transition-colors self-end',
+                    canSaveMockEdit ? 'bg-blue-600 hover:bg-blue-700' : 'bg-gray-400 cursor-not-allowed',
+                  )}
+                >
+                  Confirm Changes
+                </button>
+              </div>
+            )}
+          />
         </div>
 
         <div className="h-12 flex-none flex items-center justify-end px-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 space-x-3">
@@ -301,13 +460,222 @@ try {
           </button>
           <button
             type="button"
-            onClick={handleSave}
+            onClick={handleSaveAllSettings}
             className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white text-sm font-medium rounded transition-colors"
           >
-            Save All Rules
+            Save All Settings
           </button>
         </div>
       </div>
     </div>
+  )
+}
+
+interface RuleEditorPanelProps<T extends { id: string }> {
+  title: string
+  addLabel: string
+  items: T[]
+  editingId: string | null
+  onAdd: () => void
+  onEdit: (item: T) => void
+  onDelete: (id: string) => void
+  itemLabel: (item: T) => string
+  itemReadonly: (item: T) => boolean
+  renderForm: () => React.ReactNode
+  panelTop?: React.ReactNode
+}
+
+/**
+ * 通用规则编辑面板
+ */
+function RuleEditorPanel<T extends { id: string }>({
+  title,
+  addLabel,
+  items,
+  editingId,
+  onAdd,
+  onEdit,
+  onDelete,
+  itemLabel,
+  itemReadonly,
+  renderForm,
+  panelTop,
+}: RuleEditorPanelProps<T>) {
+  return (
+    <div className="h-full flex flex-col overflow-hidden bg-white dark:bg-gray-900">
+      <div className="p-3 border-b border-gray-200 dark:border-gray-700">
+        <div className="font-semibold text-sm text-gray-800 dark:text-gray-200 mb-2">{title}</div>
+        {panelTop}
+        <button
+          type="button"
+          onClick={onAdd}
+          className="w-full mt-2 py-1.5 px-3 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded transition-colors"
+        >
+          {addLabel}
+        </button>
+      </div>
+
+      <div className="flex-1 min-h-0 grid grid-cols-[220px_1fr]">
+        <div className="border-r border-gray-200 dark:border-gray-700 overflow-y-auto p-2 space-y-1">
+          {items.map((item) => {
+            const readonly = itemReadonly(item)
+            return (
+              <div
+                key={item.id}
+                onClick={() => onEdit(item)}
+                className={cn(
+                  'flex items-center justify-between px-3 py-2 rounded cursor-pointer text-xs group',
+                  editingId === item.id
+                    ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300'
+                    : 'hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-300',
+                )}
+              >
+                <span className="truncate flex-1 font-medium">
+                  {itemLabel(item)}
+                  {readonly && <span className="ml-2 text-[10px] text-gray-400 bg-gray-200 dark:bg-gray-700 px-1 rounded">Readonly</span>}
+                </span>
+                {!readonly && (
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      onDelete(item.id)
+                    }}
+                    className="opacity-0 group-hover:opacity-100 text-red-500 hover:text-red-600 transition-opacity"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+
+        <div className="p-3 overflow-y-auto">{renderForm()}</div>
+      </div>
+    </div>
+  )
+}
+
+interface InputFieldProps {
+  label: string
+  value: string
+  onChange: (value: string) => void
+  readOnly?: boolean
+}
+
+/** 文本输入字段 */
+function InputField({ label, value, onChange, readOnly = false }: InputFieldProps) {
+  return (
+    <div>
+      <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">{label}</label>
+      <input
+        value={value}
+        onChange={event => onChange(event.target.value)}
+        readOnly={readOnly}
+        className={cn(
+          'w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:border-blue-500 outline-none',
+          readOnly && 'opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-900',
+        )}
+      />
+    </div>
+  )
+}
+
+interface NumberFieldProps {
+  label: string
+  value: number
+  min: number
+  max: number
+  onChange: (value: number) => void
+}
+
+/** 数字输入字段 */
+function NumberField({ label, value, min, max, onChange }: NumberFieldProps) {
+  return (
+    <div>
+      <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">{label}</label>
+      <input
+        type="number"
+        value={value}
+        min={min}
+        max={max}
+        onChange={event => onChange(Number(event.target.value))}
+        className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:border-blue-500 outline-none"
+      />
+    </div>
+  )
+}
+
+interface SelectFieldProps {
+  label: string
+  value: string
+  options: string[]
+  onChange: (value: string) => void
+}
+
+/** 下拉选择字段 */
+function SelectField({ label, value, options, onChange }: SelectFieldProps) {
+  return (
+    <div>
+      <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">{label}</label>
+      <select
+        value={value}
+        onChange={event => onChange(event.target.value)}
+        className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:border-blue-500 outline-none"
+      >
+        {options.map(option => (
+          <option key={option} value={option}>{option}</option>
+        ))}
+      </select>
+    </div>
+  )
+}
+
+interface TextareaFieldProps {
+  label: string
+  value: string
+  onChange: (value: string) => void
+  readOnly?: boolean
+}
+
+/** 多行文本字段 */
+function TextareaField({ label, value, onChange, readOnly = false }: TextareaFieldProps) {
+  return (
+    <div className="flex-1 flex flex-col min-h-0">
+      <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">{label}</label>
+      <textarea
+        value={value}
+        onChange={event => onChange(event.target.value)}
+        readOnly={readOnly}
+        className={cn(
+          'min-h-28 p-2 font-mono text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:border-blue-500 outline-none resize-y',
+          readOnly && 'opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-900',
+        )}
+        spellCheck={false}
+      />
+    </div>
+  )
+}
+
+interface CheckboxFieldProps {
+  label: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+  disabled?: boolean
+}
+
+/** 复选框字段 */
+function CheckboxField({ label, checked, onChange, disabled = false }: CheckboxFieldProps) {
+  return (
+    <label className="inline-flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={event => onChange(event.target.checked)}
+      />
+      {label}
+    </label>
   )
 }
