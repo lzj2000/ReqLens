@@ -341,6 +341,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
           {isDecryptionTabActive
             ? (
                 <RuleEditorPanel<DecryptionRule>
+                  key="decryption-panel"
                   title="Decryption Rules"
                   addLabel="+ Add Decryption Rule"
                   items={decryptionRules}
@@ -354,7 +355,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                   itemLabel={rule => rule.domainRegex || 'New Rule'}
                   itemReadonly={rule => isDefaultRule(rule.id)}
                   renderForm={() => decryptionEditForm && (
-                    <div className="h-full flex flex-col gap-3">
+                    <div className="h-full flex flex-col gap-3 pb-3 sm:pb-4">
                       <InputField
                         label="Domain Regex"
                         value={decryptionEditForm.domainRegex}
@@ -401,13 +402,15 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                       />
 
                       {!isDefaultRule(decryptionEditForm.id) && (
-                        <button
-                          type="button"
-                          onClick={handleConfirmDecryptionRule}
-                          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded transition-colors self-end"
-                        >
-                          Confirm Changes
-                        </button>
+                        <div className="mt-auto pt-2 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={handleConfirmDecryptionRule}
+                            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded transition-colors"
+                          >
+                            Confirm Changes
+                          </button>
+                        </div>
                       )}
                     </div>
                   )}
@@ -415,6 +418,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               )
             : (
                 <RuleEditorPanel<MockRule>
+                  key="mock-panel"
                   title="Mock Rules"
                   addLabel="+ Add Mock Rule"
                   items={mockRules}
@@ -436,7 +440,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                     />
                   )}
                   renderForm={() => mockEditForm && (
-                    <div className="h-full flex flex-col gap-3">
+                    <div className="h-full flex flex-col gap-3 pb-3 sm:pb-4">
                       <InputField
                         label="Page URL Regex (optional)"
                         value={mockEditForm.pageUrlRegex}
@@ -499,11 +503,13 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                         }}
                       />
 
-                      <div className="text-xs text-gray-500 dark:text-gray-400">
-                        Hit Count:
-                        {' '}
-                        <span className="font-semibold">{mockEditForm.hitCount}</span>
-                      </div>
+                      {mockEditForm.hitCount > 0 && (
+                        <div className="text-xs text-gray-500 dark:text-gray-400">
+                          Hit Count:
+                          {' '}
+                          <span className="font-semibold">{mockEditForm.hitCount}</span>
+                        </div>
+                      )}
 
                       <CheckboxField
                         label="Enable this rule"
@@ -514,27 +520,29 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                       />
 
                       {mockValidationError && (
-                        <div className="text-xs text-red-500">{mockValidationError}</div>
+                        <div className="text-xs text-red-500 mt-1">{mockValidationError}</div>
                       )}
 
-                      <button
-                        type="button"
-                        disabled={!canSaveMockEdit}
-                        onClick={handleConfirmMockRule}
-                        className={cn(
-                          'px-4 py-2 text-white text-sm font-medium rounded transition-colors self-end',
-                          canSaveMockEdit ? 'bg-blue-600 hover:bg-blue-700' : 'bg-gray-400 cursor-not-allowed',
-                        )}
-                      >
-                        Confirm Changes
-                      </button>
+                      <div className="mt-auto pt-2 flex justify-end">
+                        <button
+                          type="button"
+                          disabled={!canSaveMockEdit}
+                          onClick={handleConfirmMockRule}
+                          className={cn(
+                            'px-4 py-2 text-white text-sm font-medium rounded transition-colors',
+                            canSaveMockEdit ? 'bg-blue-600 hover:bg-blue-700' : 'bg-gray-400 cursor-not-allowed',
+                          )}
+                        >
+                          Confirm Changes
+                        </button>
+                      </div>
                     </div>
                   )}
                 />
               )}
         </div>
 
-        <div className="h-10 sm:h-12 flex-none flex items-center justify-end px-3 sm:px-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 space-x-2 sm:space-x-3">
+        <div className="min-h-12 sm:min-h-14 py-2 flex-none flex items-center justify-end px-3 sm:px-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 space-x-2 sm:space-x-3">
           <button
             type="button"
             onClick={onClose}
