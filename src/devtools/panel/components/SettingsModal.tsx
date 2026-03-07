@@ -25,6 +25,27 @@ type SettingsTab = 'decryption' | 'mock'
 /** 解密脚本编辑标签 */
 type DecryptionScriptTab = 'request' | 'response' | 'query'
 
+/**
+ * 转义正则字面量中的特殊字符
+ */
+function escapeRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * 根据页面 URL 生成默认的域名匹配正则
+ */
+function buildDefaultPageUrlRegex(pageUrl: string): string {
+  try {
+    const parsedUrl = new URL(pageUrl)
+    const escapedHost = escapeRegexLiteral(parsedUrl.host)
+    return `^https?://${escapedHost}(?:/|$)`
+  }
+  catch {
+    return ''
+  }
+}
+
 /** 解密脚本模板 */
 const DEFAULT_SCRIPT_TEMPLATE = `// input: string (encrypted content)
 // libraries: { CryptoJS }
@@ -77,6 +98,8 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>('decryption')
   /** 当前激活的解密脚本标签 */
   const [activeDecryptionScriptTab, setActiveDecryptionScriptTab] = useState<DecryptionScriptTab>('request')
+  /** 新建 Mock 规则时的默认页面正则 */
+  const [defaultMockPageUrlRegex, setDefaultMockPageUrlRegex] = useState('')
 
   /**
    * 判断规则是否为默认解密规则
@@ -103,6 +126,17 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   useEffect(() => {
     if (isOpen) {
       void loadAllSettings()
+      if (typeof chrome !== 'undefined' && chrome.devtools && chrome.devtools.inspectedWindow) {
+        chrome.devtools.inspectedWindow.eval('window.location.href', (result, exceptionInfo) => {
+          if (exceptionInfo || typeof result !== 'string') {
+            setDefaultMockPageUrlRegex('')
+            return
+          }
+
+          const regexValue = buildDefaultPageUrlRegex(result)
+          setDefaultMockPageUrlRegex(regexValue)
+        })
+      }
     }
   }, [isOpen])
 
@@ -127,6 +161,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
     return {
       id: crypto.randomUUID(),
       ...DEFAULT_MOCK_RULE,
+      pageUrlRegex: defaultMockPageUrlRegex,
     }
   }
 
