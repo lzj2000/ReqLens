@@ -355,7 +355,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                   itemLabel={rule => rule.domainRegex || 'New Rule'}
                   itemReadonly={rule => isDefaultRule(rule.id)}
                   renderForm={() => decryptionEditForm && (
-                    <div className="h-full flex flex-col gap-3 pb-3 sm:pb-4">
+                    <div className="flex flex-col gap-3 pb-3 sm:pb-4">
                       <InputField
                         label="Domain Regex"
                         value={decryptionEditForm.domainRegex}
@@ -440,7 +440,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                     />
                   )}
                   renderForm={() => mockEditForm && (
-                    <div className="h-full flex flex-col gap-3 pb-3 sm:pb-4">
+                    <div className="flex flex-col gap-3 pb-3 sm:pb-4">
                       <InputField
                         label="Page URL Regex (optional)"
                         value={mockEditForm.pageUrlRegex}
@@ -758,7 +758,7 @@ interface TextareaFieldProps {
 /** 多行文本字段 */
 function TextareaField({ label, value, onChange, readOnly = false }: TextareaFieldProps) {
   return (
-    <div className="flex-1 flex flex-col min-h-0">
+    <div className="flex flex-col gap-1">
       <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">{label}</label>
       <textarea
         value={value}
