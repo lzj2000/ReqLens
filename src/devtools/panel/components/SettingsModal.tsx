@@ -22,6 +22,8 @@ interface SettingsModalProps {
 
 /** 设置页主标签 */
 type SettingsTab = 'decryption' | 'mock'
+/** 解密脚本编辑标签 */
+type DecryptionScriptTab = 'request' | 'response' | 'query'
 
 /** 解密脚本模板 */
 const DEFAULT_SCRIPT_TEMPLATE = `// input: string (encrypted content)
@@ -73,6 +75,8 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [mockValidationError, setMockValidationError] = useState('')
   /** 当前激活的设置标签 */
   const [activeTab, setActiveTab] = useState<SettingsTab>('decryption')
+  /** 当前激活的解密脚本标签 */
+  const [activeDecryptionScriptTab, setActiveDecryptionScriptTab] = useState<DecryptionScriptTab>('request')
 
   /**
    * 判断规则是否为默认解密规则
@@ -265,6 +269,51 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   /** 当前是否展示解密规则面板 */
   const isDecryptionTabActive = activeTab === 'decryption'
 
+  /**
+   * 获取当前激活的解密脚本标签文案
+   */
+  const getActiveDecryptionScriptLabel = (): string => {
+    if (activeDecryptionScriptTab === 'request') {
+      return 'Request Decryption Script'
+    }
+
+    if (activeDecryptionScriptTab === 'response') {
+      return 'Response Decryption Script'
+    }
+
+    return 'Query Params Decryption Script'
+  }
+
+  /**
+   * 获取当前激活的解密脚本内容
+   */
+  const getActiveDecryptionScriptValue = (rule: DecryptionRule): string => {
+    if (activeDecryptionScriptTab === 'request') {
+      return rule.requestScript
+    }
+
+    if (activeDecryptionScriptTab === 'response') {
+      return rule.responseScript
+    }
+
+    return rule.queryScript || ''
+  }
+
+  /**
+   * 根据当前激活标签更新解密脚本内容
+   */
+  const updateActiveDecryptionScriptValue = (rule: DecryptionRule, value: string): DecryptionRule => {
+    if (activeDecryptionScriptTab === 'request') {
+      return { ...rule, requestScript: value }
+    }
+
+    if (activeDecryptionScriptTab === 'response') {
+      return { ...rule, responseScript: value }
+    }
+
+    return { ...rule, queryScript: value }
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
       <div className="w-full max-w-6xl h-[92vh] sm:h-[86vh] max-h-[92vh] bg-white dark:bg-gray-900 rounded-lg shadow-xl flex flex-col overflow-hidden border border-gray-200 dark:border-gray-700">
@@ -320,25 +369,35 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                         onChange={checked => setDecryptionEditForm({ ...decryptionEditForm, enabled: checked })}
                       />
 
-                      <TextareaField
-                        label="Request Decryption Script"
-                        value={decryptionEditForm.requestScript}
-                        readOnly={isDefaultRule(decryptionEditForm.id)}
-                        onChange={value => setDecryptionEditForm({ ...decryptionEditForm, requestScript: value })}
-                      />
+                      <div className="space-y-2">
+                        <div className="text-xs font-bold text-gray-700 dark:text-gray-300">Decryption Script</div>
+                        <div className="flex items-center gap-2">
+                          <TabButton
+                            label="Request"
+                            isActive={activeDecryptionScriptTab === 'request'}
+                            onClick={() => setActiveDecryptionScriptTab('request')}
+                          />
+                          <TabButton
+                            label="Response"
+                            isActive={activeDecryptionScriptTab === 'response'}
+                            onClick={() => setActiveDecryptionScriptTab('response')}
+                          />
+                          <TabButton
+                            label="Query"
+                            isActive={activeDecryptionScriptTab === 'query'}
+                            onClick={() => setActiveDecryptionScriptTab('query')}
+                          />
+                        </div>
+                      </div>
 
                       <TextareaField
-                        label="Response Decryption Script"
-                        value={decryptionEditForm.responseScript}
+                        label={getActiveDecryptionScriptLabel()}
+                        value={getActiveDecryptionScriptValue(decryptionEditForm)}
                         readOnly={isDefaultRule(decryptionEditForm.id)}
-                        onChange={value => setDecryptionEditForm({ ...decryptionEditForm, responseScript: value })}
-                      />
-
-                      <TextareaField
-                        label="Query Params Decryption Script"
-                        value={decryptionEditForm.queryScript || ''}
-                        readOnly={isDefaultRule(decryptionEditForm.id)}
-                        onChange={value => setDecryptionEditForm({ ...decryptionEditForm, queryScript: value })}
+                        onChange={(value) => {
+                          const updatedRule = updateActiveDecryptionScriptValue(decryptionEditForm, value)
+                          setDecryptionEditForm(updatedRule)
+                        }}
                       />
 
                       {!isDefaultRule(decryptionEditForm.id) && (
@@ -564,7 +623,7 @@ function RuleEditorPanel<T extends { id: string }>({
         </button>
       </div>
 
-      <div className="flex-1 min-h-0 grid grid-cols-[220px_1fr]">
+      <div className="flex-1 min-h-0 grid grid-cols-[180px_1fr] sm:grid-cols-[220px_1fr]">
         <div className="border-r border-gray-200 dark:border-gray-700 overflow-y-auto p-1.5 sm:p-2 space-y-1">
           {items.map((item) => {
             const readonly = itemReadonly(item)
