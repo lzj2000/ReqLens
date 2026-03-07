@@ -56,7 +56,12 @@ function cleanupExpiredMockHits(now: number) {
 /**
  * 根据请求信息推断是否来自 Mock 命中
  */
-function getMatchedMockInfo(method: string, url: string): { isMocked: boolean, ruleId?: string } {
+function getMatchedMockInfo(method: string, url: string): {
+  isMocked: boolean
+  ruleId?: string
+  requestPath?: string
+  matchedMethod?: string
+} {
   // 先清理过期缓存，避免误判
   const now = Date.now()
   cleanupExpiredMockHits(now)
@@ -74,6 +79,8 @@ function getMatchedMockInfo(method: string, url: string): { isMocked: boolean, r
       return {
         isMocked: true,
         ruleId: hit.ruleId,
+        requestPath: hit.requestPath,
+        matchedMethod: hit.method,
       }
     }
   }
@@ -161,6 +168,8 @@ chrome.devtools.network.onRequestFinished.addListener((request) => {
       responseBody: content ?? undefined,
       isMocked: matchedMock.isMocked,
       matchedMockRuleId: matchedMock.ruleId,
+      matchedMockRequestPath: matchedMock.requestPath,
+      matchedMockMethod: matchedMock.matchedMethod,
     }
 
     sendMessage(DEVTOOLS_MESSAGE_TYPES.NETWORK_REQUEST, payload)

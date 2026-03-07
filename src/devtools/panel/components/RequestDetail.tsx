@@ -260,6 +260,8 @@ export function RequestDetail({ request }: RequestDetailProps) {
             <Row label="Request Method" value={request.method} />
             <Row label="Status Code" value={request.status} />
             <Row label="Mocked" value={request.isMocked ? `Yes${request.matchedMockRuleId ? ` (${request.matchedMockRuleId})` : ''}` : 'No'} />
+            {request.isMocked && request.matchedMockMethod && <Row label="Mock Method" value={request.matchedMockMethod} />}
+            {request.isMocked && request.matchedMockRequestPath && <Row label="Mock Request Path" value={request.matchedMockRequestPath} />}
             <Row label="Size" value={formatSize(request.size)} />
             <Row label="Duration" value={`${(request.duration / 1000).toFixed(2)}s`} />
           </div>

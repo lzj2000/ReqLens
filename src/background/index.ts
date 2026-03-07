@@ -29,10 +29,45 @@ interface FetchRequestPausedEvent {
 
 /** Fetch 拦截模式，涵盖请求阶段 */
 const FETCH_PATTERNS: FetchRequestPattern[] = [{ requestStage: 'Request' }]
-/** 内置返回头，保持文本响应可被浏览器识别 */
-const DEFAULT_RESPONSE_HEADERS: FetchHeaderEntry[] = [
-  { name: 'content-type', value: 'application/json; charset=utf-8' },
-]
+/** 默认文本响应头 */
+const DEFAULT_TEXT_CONTENT_TYPE = 'text/plain; charset=utf-8'
+
+/**
+ * 根据响应体内容推断 content-type
+ */
+function inferResponseContentType(responseBody: string): string {
+  const trimmedBody = responseBody.trim()
+  if (!trimmedBody) {
+    return DEFAULT_TEXT_CONTENT_TYPE
+  }
+
+  if (trimmedBody.startsWith('<!doctype html') || trimmedBody.startsWith('<html')) {
+    return 'text/html; charset=utf-8'
+  }
+
+  if (trimmedBody.startsWith('<?xml')) {
+    return 'application/xml; charset=utf-8'
+  }
+
+  if (trimmedBody.startsWith('{') || trimmedBody.startsWith('[')) {
+    try {
+      JSON.parse(trimmedBody)
+      return 'application/json; charset=utf-8'
+    }
+    catch {
+      return DEFAULT_TEXT_CONTENT_TYPE
+    }
+  }
+
+  return DEFAULT_TEXT_CONTENT_TYPE
+}
+
+/**
+ * 构造 fulfillRequest 所需的响应头
+ */
+function buildMockResponseHeaders(responseBody: string): FetchHeaderEntry[] {
+  return [{ name: 'content-type', value: inferResponseContentType(responseBody) }]
+}
 
 /** 当前活跃的 DevTools tab 集合 */
 const activeDevtoolsTabs = new Set<number>()
@@ -229,7 +264,7 @@ async function handleRequestPaused(debuggee: chrome.debugger.Debuggee, params: F
   await sendDebuggerCommand(tabId, 'Fetch.fulfillRequest', {
     requestId,
     responseCode: matchedRule.status,
-    responseHeaders: DEFAULT_RESPONSE_HEADERS,
+    responseHeaders: buildMockResponseHeaders(matchedRule.responseBody),
     body: encodeBodyToBase64(matchedRule.responseBody),
   })
 

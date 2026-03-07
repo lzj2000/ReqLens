@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { defaultRules } from '../../../../rules.config'
 import { DEVTOOLS_MESSAGE_TYPES, sendMessage } from '../../../shared/messaging'
 import {
@@ -13,7 +13,7 @@ import {
   saveMockGlobalEnabled,
   saveMockRules,
 } from '../../../shared/storage'
-import { cn } from '../../../shared/utils'
+import { cn, normalizeUrlToPath } from '../../../shared/utils'
 
 interface SettingsModalProps {
   isOpen: boolean
@@ -72,6 +72,49 @@ try {
 const MOCK_METHOD_OPTIONS: MockMethod[] = ['ALL', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']
 
 /**
+ * 校验字符串是否为 MockMethod
+ */
+function isMockMethod(value: string): value is MockMethod {
+  return MOCK_METHOD_OPTIONS.includes(value as MockMethod)
+}
+
+/**
+ * 校验导入对象是否符合 MockRule 结构
+ */
+function isMockRuleRecord(value: unknown): value is MockRule {
+  if (!value || typeof value !== 'object') {
+    return false
+  }
+
+  const record = value as Record<string, unknown>
+  if (typeof record.id !== 'string') {
+    return false
+  }
+
+  if (typeof record.enabled !== 'boolean') {
+    return false
+  }
+
+  if (typeof record.pageUrlRegex !== 'string' || typeof record.requestPath !== 'string') {
+    return false
+  }
+
+  if (typeof record.status !== 'number' || typeof record.responseBody !== 'string') {
+    return false
+  }
+
+  if (typeof record.latencyMs !== 'number' || typeof record.hitCount !== 'number') {
+    return false
+  }
+
+  if (typeof record.method !== 'string' || !isMockMethod(record.method)) {
+    return false
+  }
+
+  return true
+}
+
+/**
  * 设置弹窗组件
  */
 export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
@@ -100,6 +143,16 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [activeDecryptionScriptTab, setActiveDecryptionScriptTab] = useState<DecryptionScriptTab>('request')
   /** 新建 Mock 规则时的默认页面正则 */
   const [defaultMockPageUrlRegex, setDefaultMockPageUrlRegex] = useState('')
+  /** Mock 匹配测试输入：页面 URL */
+  const [mockTestPageUrl, setMockTestPageUrl] = useState('')
+  /** Mock 匹配测试输入：请求 URL */
+  const [mockTestRequestUrl, setMockTestRequestUrl] = useState('')
+  /** Mock 匹配测试输入：方法 */
+  const [mockTestMethod, setMockTestMethod] = useState<MockMethod>('GET')
+  /** Mock 匹配测试结果文案 */
+  const [mockTestResult, setMockTestResult] = useState('')
+  /** 导入文件 input 引用 */
+  const mockImportInputRef = useRef<HTMLInputElement | null>(null)
 
   /**
    * 判断规则是否为默认解密规则
@@ -241,6 +294,131 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
     setEditingMockId(newRule.id)
     setMockEditForm(newRule)
     setMockValidationError('')
+    setMockTestResult('')
+  }
+
+  /**
+   * 复制当前正在编辑的 Mock 规则
+   */
+  const handleCopyCurrentMockRule = () => {
+    if (!mockEditForm) {
+      return
+    }
+
+    const copiedRule: MockRule = {
+      ...mockEditForm,
+      id: crypto.randomUUID(),
+      hitCount: 0,
+    }
+    setMockRules(prev => [...prev, copiedRule])
+    setEditingMockId(copiedRule.id)
+    setMockEditForm(copiedRule)
+    setMockValidationError(validateMockRule(copiedRule))
+  }
+
+  /**
+   * 导出 Mock 规则为 JSON 文件
+   */
+  const handleExportMockRules = () => {
+    const jsonText = JSON.stringify(mockRules, null, 2)
+    const blob = new Blob([jsonText], { type: 'application/json' })
+    const downloadUrl = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = downloadUrl
+    anchor.download = 'reqlens-mock-rules.json'
+    anchor.click()
+    URL.revokeObjectURL(downloadUrl)
+  }
+
+  /**
+   * 触发导入文件选择
+   */
+  const handleOpenImportMockRules = () => {
+    mockImportInputRef.current?.click()
+  }
+
+  /**
+   * 处理导入 Mock 规则文件
+   */
+  const handleImportMockRules = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) {
+      return
+    }
+
+    try {
+      const fileText = await file.text()
+      const parsedValue: unknown = JSON.parse(fileText)
+      if (!Array.isArray(parsedValue)) {
+        setMockValidationError('导入失败：JSON 顶层必须是数组')
+        return
+      }
+
+      const importedRules = parsedValue.filter(isMockRuleRecord)
+      if (importedRules.length === 0) {
+        setMockValidationError('导入失败：未找到合法的 Mock 规则')
+        return
+      }
+
+      setMockRules(importedRules)
+      setMockValidationError('')
+      setMockTestResult(`已成功导入 ${importedRules.length} 条规则`)
+    }
+    catch {
+      setMockValidationError('导入失败：文件内容不是合法 JSON')
+    }
+    finally {
+      event.target.value = ''
+    }
+  }
+
+  /**
+   * 测试当前规则是否命中给定请求
+   */
+  const handleTestCurrentMockRule = () => {
+    if (!mockEditForm) {
+      setMockTestResult('请先选择一条规则再测试')
+      return
+    }
+
+    const normalizedPath = normalizeUrlToPath(mockTestRequestUrl)
+    if (!normalizedPath) {
+      setMockTestResult('测试失败：Request URL 不是合法 URL')
+      return
+    }
+
+    let isPageMatched = true
+    if (mockEditForm.pageUrlRegex.trim()) {
+      try {
+        const pageRegex = new RegExp(mockEditForm.pageUrlRegex)
+        isPageMatched = pageRegex.test(mockTestPageUrl)
+      }
+      catch {
+        setMockTestResult('测试失败：Page URL Regex 不合法')
+        return
+      }
+    }
+
+    const isMethodMatched = mockEditForm.method === 'ALL' || mockEditForm.method === mockTestMethod
+    const isPathMatched = mockEditForm.requestPath === normalizedPath
+
+    if (isPageMatched && isMethodMatched && isPathMatched) {
+      setMockTestResult('✅ 当前规则可命中该请求')
+      return
+    }
+
+    const failedReasons: string[] = []
+    if (!isPageMatched) {
+      failedReasons.push('页面 URL 不匹配')
+    }
+    if (!isMethodMatched) {
+      failedReasons.push('请求方法不匹配')
+    }
+    if (!isPathMatched) {
+      failedReasons.push('请求路径不匹配')
+    }
+
+    setMockTestResult(`❌ 未命中：${failedReasons.join(' / ')}`)
   }
 
   /**
@@ -463,16 +641,58 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                     setEditingMockId(rule.id)
                     setMockEditForm({ ...rule })
                     setMockValidationError('')
+                    setMockTestPageUrl('')
+                    setMockTestRequestUrl(rule.requestPath)
+                    setMockTestMethod(rule.method === 'ALL' ? 'GET' : rule.method)
+                    setMockTestResult('')
                   }}
                   onDelete={handleDeleteMockRule}
                   itemLabel={rule => rule.requestPath || 'New Mock Rule'}
                   itemReadonly={() => false}
                   panelTop={(
-                    <CheckboxField
-                      label="Enable Mock Globally"
-                      checked={isMockGlobalEnabled}
-                      onChange={setIsMockGlobalEnabled}
-                    />
+                    <div className="space-y-2">
+                      <CheckboxField
+                        label="Enable Mock Globally"
+                        checked={isMockGlobalEnabled}
+                        onChange={setIsMockGlobalEnabled}
+                      />
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleCopyCurrentMockRule}
+                          disabled={!mockEditForm}
+                          className={cn(
+                            'px-2 py-1 text-[11px] rounded border transition-colors',
+                            mockEditForm
+                              ? 'border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800'
+                              : 'border-gray-200 text-gray-400 cursor-not-allowed',
+                          )}
+                        >
+                          Copy Current Rule
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleExportMockRules}
+                          className="px-2 py-1 text-[11px] rounded border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                        >
+                          Export JSON
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleOpenImportMockRules}
+                          className="px-2 py-1 text-[11px] rounded border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                        >
+                          Import JSON
+                        </button>
+                        <input
+                          ref={mockImportInputRef}
+                          type="file"
+                          accept="application/json"
+                          className="hidden"
+                          onChange={handleImportMockRules}
+                        />
+                      </div>
+                    </div>
                   )}
                   renderForm={() => mockEditForm && (
                     <div className="flex flex-col gap-3 pb-3 sm:pb-4">
@@ -537,6 +757,38 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                           setMockEditForm({ ...mockEditForm, responseBody: value })
                         }}
                       />
+
+                      <div className="rounded border border-gray-200 dark:border-gray-700 p-2 space-y-2 bg-gray-50/70 dark:bg-gray-800/40">
+                        <div className="text-xs font-bold text-gray-700 dark:text-gray-300">Test Match</div>
+                        <InputField
+                          label="Test Page URL"
+                          value={mockTestPageUrl}
+                          onChange={setMockTestPageUrl}
+                        />
+                        <InputField
+                          label="Test Request URL"
+                          value={mockTestRequestUrl}
+                          onChange={setMockTestRequestUrl}
+                        />
+                        <SelectField
+                          label="Test Method"
+                          value={mockTestMethod}
+                          options={MOCK_METHOD_OPTIONS.filter(option => option !== 'ALL')}
+                          onChange={(value) => {
+                            if (isMockMethod(value) && value !== 'ALL') {
+                              setMockTestMethod(value)
+                            }
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={handleTestCurrentMockRule}
+                          className="px-3 py-1.5 text-xs rounded bg-indigo-600 hover:bg-indigo-700 text-white transition-colors"
+                        >
+                          Test Match
+                        </button>
+                        {mockTestResult && <div className="text-xs text-gray-600 dark:text-gray-300">{mockTestResult}</div>}
+                      </div>
 
                       {mockEditForm.hitCount > 0 && (
                         <div className="text-xs text-gray-500 dark:text-gray-400">

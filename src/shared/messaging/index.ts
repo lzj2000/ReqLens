@@ -60,6 +60,10 @@ export interface NetworkRequestPayload {
   isMocked?: boolean
   /** 命中的 Mock 规则 ID */
   matchedMockRuleId?: string
+  /** 命中 Mock 时的请求路径（origin + pathname） */
+  matchedMockRequestPath?: string
+  /** 命中 Mock 时的方法 */
+  matchedMockMethod?: string
 }
 
 /** 消息路由表：每个 type 对应一个 payload 结构 */
