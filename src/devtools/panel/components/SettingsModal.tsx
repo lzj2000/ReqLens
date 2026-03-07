@@ -267,15 +267,15 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="w-full max-w-6xl h-[86vh] bg-white dark:bg-gray-900 rounded-lg shadow-xl flex flex-col overflow-hidden border border-gray-200 dark:border-gray-700">
-        <div className="h-12 flex-none flex items-center justify-between px-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800">
+      <div className="w-full max-w-6xl h-[92vh] sm:h-[86vh] max-h-[92vh] bg-white dark:bg-gray-900 rounded-lg shadow-xl flex flex-col overflow-hidden border border-gray-200 dark:border-gray-700">
+        <div className="h-10 sm:h-12 flex-none flex items-center justify-between px-3 sm:px-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800">
           <h2 className="font-bold text-gray-900 dark:text-gray-100">ReqLens Settings</h2>
           <button type="button" onClick={onClose} className="text-gray-500 hover:text-gray-700 dark:hover:text-gray-300">
             ✕
           </button>
         </div>
 
-        <div className="h-12 flex-none flex items-center px-4 border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 gap-2">
+        <div className="h-10 sm:h-12 flex-none flex items-center px-3 sm:px-4 border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 gap-2">
           <TabButton
             label={`Decryption Rules (${decryptionRules.length})`}
             isActive={isDecryptionTabActive}
@@ -475,7 +475,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               )}
         </div>
 
-        <div className="h-12 flex-none flex items-center justify-end px-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 space-x-3">
+        <div className="h-10 sm:h-12 flex-none flex items-center justify-end px-3 sm:px-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 space-x-2 sm:space-x-3">
           <button
             type="button"
             onClick={onClose}
@@ -552,7 +552,7 @@ function RuleEditorPanel<T extends { id: string }>({
 }: RuleEditorPanelProps<T>) {
   return (
     <div className="h-full flex flex-col overflow-hidden bg-white dark:bg-gray-900">
-      <div className="p-3 border-b border-gray-200 dark:border-gray-700">
+      <div className="p-2 sm:p-3 border-b border-gray-200 dark:border-gray-700">
         <div className="font-semibold text-sm text-gray-800 dark:text-gray-200 mb-2">{title}</div>
         {panelTop}
         <button
@@ -565,7 +565,7 @@ function RuleEditorPanel<T extends { id: string }>({
       </div>
 
       <div className="flex-1 min-h-0 grid grid-cols-[220px_1fr]">
-        <div className="border-r border-gray-200 dark:border-gray-700 overflow-y-auto p-2 space-y-1">
+        <div className="border-r border-gray-200 dark:border-gray-700 overflow-y-auto p-1.5 sm:p-2 space-y-1">
           {items.map((item) => {
             const readonly = itemReadonly(item)
             return (
@@ -600,7 +600,7 @@ function RuleEditorPanel<T extends { id: string }>({
           })}
         </div>
 
-        <div className="p-3 overflow-y-auto">{renderForm()}</div>
+        <div className="p-2 sm:p-3 overflow-y-auto">{renderForm()}</div>
       </div>
     </div>
   )
@@ -698,7 +698,7 @@ function TextareaField({ label, value, onChange, readOnly = false }: TextareaFie
         onChange={event => onChange(event.target.value)}
         readOnly={readOnly}
         className={cn(
-          'min-h-28 p-2 font-mono text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:border-blue-500 outline-none resize-y',
+          'min-h-20 sm:min-h-28 p-2 font-mono text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:border-blue-500 outline-none resize-y',
           readOnly && 'opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-900',
         )}
         spellCheck={false}
