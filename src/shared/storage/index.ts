@@ -1,9 +1,18 @@
+import type { RestrictedAesConfig, RestrictedRuleConfig } from '../decryption/restricted'
 import { defaultRules } from '../../../rules.config'
 
 export const STORAGE_KEYS = {
   DECRYPTION_RULES: 'decryption_rules',
 }
 
+/**
+ * 解密规则执行模式
+ */
+export type DecryptionMode = 'script' | 'restricted'
+
+/**
+ * 解密规则统一结构
+ */
 export interface DecryptionRule {
   id: string
   domainRegex: string
@@ -11,6 +20,55 @@ export interface DecryptionRule {
   responseScript: string
   queryScript?: string
   enabled: boolean
+  mode?: DecryptionMode
+  restrictedConfig?: RestrictedRuleConfig
+}
+
+/**
+ * 受限模式默认配置
+ */
+const DEFAULT_RESTRICTED_AES_CONFIG: RestrictedAesConfig = {
+  algorithm: 'aes-cbc-pkcs7',
+  cipherEncoding: 'base64',
+  key: '',
+  keyEncoding: 'utf8',
+  iv: '',
+  ivEncoding: 'utf8',
+  outputEncoding: 'utf8',
+}
+
+/**
+ * 获取受限模式默认配置副本
+ */
+function createDefaultRestrictedAesConfig(): RestrictedAesConfig {
+  // 使用工厂函数避免多个规则共享同一对象引用
+  return { ...DEFAULT_RESTRICTED_AES_CONFIG }
+}
+
+/**
+ * 归一化单条规则，兼容旧版本存储结构
+ */
+function normalizeRule(rule: DecryptionRule): DecryptionRule {
+  // 旧规则默认是脚本模式，避免破坏既有逻辑
+  const mode = rule.mode ?? 'script'
+
+  // 受限模式需要兜底配置，避免渲染和执行分支访问 undefined
+  if (mode === 'restricted') {
+    return {
+      ...rule,
+      mode,
+      restrictedConfig: {
+        request: rule.restrictedConfig?.request ?? createDefaultRestrictedAesConfig(),
+        response: rule.restrictedConfig?.response ?? createDefaultRestrictedAesConfig(),
+        query: rule.restrictedConfig?.query ?? createDefaultRestrictedAesConfig(),
+      },
+    }
+  }
+
+  return {
+    ...rule,
+    mode,
+  }
 }
 
 /**
@@ -22,16 +80,11 @@ export async function getDecryptionRules(): Promise<DecryptionRule[]> {
     console.warn('chrome.storage.local is not available, falling back to localStorage or empty.')
     const raw = localStorage.getItem(STORAGE_KEYS.DECRYPTION_RULES)
     const localRules = raw ? JSON.parse(raw) : []
-    // 合并默认规则（去重，ID 相同的以本地存储为准，或者我们可以让默认规则始终存在且不可删除）
-    // 这里简单策略：如果本地没有任何规则，就使用默认规则。
-    // 或者：始终合并默认规则，但要注意不要重复添加。
-    // 更好的策略：将默认规则和用户规则合并，用户规则优先（如果 ID 冲突）
 
-    // 这里采用：将默认规则合并进去，如果用户修改过（ID相同），则以用户保存的为准。
-    // 但我们的默认规则 ID 是固定的。
+    // 这里采用：将默认规则合并进去，如果用户修改过（ID相同），则以用户保存的为准
     const mergedMap = new Map<string, DecryptionRule>()
-    defaultRules.forEach(r => mergedMap.set(r.id, r))
-    localRules.forEach((r: DecryptionRule) => mergedMap.set(r.id, r))
+    defaultRules.forEach(r => mergedMap.set(r.id, normalizeRule(r)))
+    localRules.forEach((r: DecryptionRule) => mergedMap.set(r.id, normalizeRule(r)))
     return Array.from(mergedMap.values())
   }
 
@@ -40,8 +93,8 @@ export async function getDecryptionRules(): Promise<DecryptionRule[]> {
 
   // 合并逻辑同上
   const mergedMap = new Map<string, DecryptionRule>()
-  defaultRules.forEach(r => mergedMap.set(r.id, r))
-  storedRules.forEach((r: DecryptionRule) => mergedMap.set(r.id, r))
+  defaultRules.forEach(r => mergedMap.set(r.id, normalizeRule(r)))
+  storedRules.forEach((r: DecryptionRule) => mergedMap.set(r.id, normalizeRule(r)))
 
   return Array.from(mergedMap.values())
 }
