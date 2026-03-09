@@ -6,7 +6,7 @@
 
 - DevTools 面板采集当前页面的 `fetch/xhr` 请求（URL、method、query、请求体、响应体、耗时、大小、状态码）
 - 请求详情支持 Raw / Decrypted 对照展示
-- 基于“域名正则”的解密规则（Request / Response / Query 分开配置脚本）
+- 基于“域名正则”的解密规则（支持 Restricted/AES 模式与 Script 模式）
 - `multipart/form-data` 请求体自动解析为更易读的结构化内容
 - 可选：当脚本引用 `CryptoJS` 时，尝试向目标页面注入 CryptoJS 并自动重试一段时间（可能被 CSP 阻止）
 
@@ -48,10 +48,25 @@ pnpm build
 
 ### 规则字段
 
+- `mode`：`restricted | script`
+  - `restricted`（推荐）：在扩展侧执行预定义 AES 解密
+  - `script`（高级）：在 inspected page 上下文执行用户脚本（受 CSP/网络影响）
 - `domainRegex`：用于匹配请求 URL 的正则字符串
+- `enabled`：是否启用
+
+`script` 模式字段：
+
 - `requestScript`：对 Request Body 执行的脚本
 - `responseScript`：对 Response Body 执行的脚本
 - `queryScript`：对 Query 参数执行的脚本（可选）
+
+`restricted` 模式字段：
+
+- `restrictedConfig.request / response / query`：三段独立 AES 配置
+- AES 配置项：`algorithm`、`cipherEncoding`、`key`、`keyEncoding`、`iv`、`ivEncoding`、`outputEncoding`
+- 当前算法：`aes-cbc-pkcs7`、`aes-gcm`
+
+> 说明：AES key 需要是 16/24/32 字节；GCM 推荐至少 12 字节 IV
 
 默认规则位于 `rules.config.ts`，在设置面板中标记为 Default，默认不可编辑/不可删除。
 
@@ -70,8 +85,7 @@ pnpm build
 
 ```js
 // 伪代码
-const userFunc = new Function('input', 'libraries', scriptText)
-return userFunc(input, libraries)
+const result = runUserScript(input, libraries, scriptText)
 ```
 
 - `input`

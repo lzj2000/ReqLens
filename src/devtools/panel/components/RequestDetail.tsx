@@ -1,5 +1,6 @@
 import type { NetworkRequestPayload } from '../../../shared/messaging'
 import React, { type ReactNode, useEffect, useState } from 'react'
+import { decryptByRestrictedAes } from '../../../shared/decryption/restricted'
 import { getDecryptionRules } from '../../../shared/storage'
 import { cn } from '../../../shared/utils'
 
@@ -10,6 +11,23 @@ export interface RequestDetailProps {
 interface DecryptedQuery {
   name: string
   value: string
+}
+
+/**
+ * 为 query 列表生成稳定 key
+ */
+function attachQueryStableKeys(queryItems: DecryptedQuery[]): Array<DecryptedQuery & { stableKey: string }> {
+  // 使用出现次数解决同名同值参数重复时的 key 冲突
+  const keyCountMap = new Map<string, number>()
+  return queryItems.map((queryItem) => {
+    const baseKey = `${queryItem.name}-${queryItem.value}`
+    const currentCount = keyCountMap.get(baseKey) ?? 0
+    keyCountMap.set(baseKey, currentCount + 1)
+    return {
+      ...queryItem,
+      stableKey: `${baseKey}-${currentCount}`,
+    }
+  })
 }
 
 function formatSize(bytes: number): string {
@@ -32,6 +50,7 @@ export function RequestDetail({ request }: RequestDetailProps) {
   // 监听请求变化，尝试解密
   useEffect(() => {
     let mounted = true
+    let retryTimerId: ReturnType<typeof setTimeout> | null = null
 
     if (!request) {
       setDecryptedBody(null)
@@ -178,7 +197,7 @@ export function RequestDetail({ request }: RequestDetailProps) {
                     resolve('[Script Error]: CryptoJS 加载超时')
                     return
                   }
-                  setTimeout(() => runEval(attempt + 1), retryDelayMs)
+                  retryTimerId = setTimeout(() => runEval(attempt + 1), retryDelayMs)
                   return
                 }
 
@@ -194,6 +213,87 @@ export function RequestDetail({ request }: RequestDetailProps) {
 
             runEval(0)
           })
+        }
+
+        const isRestrictedMode = matchedRule.mode === 'restricted'
+
+        if (isRestrictedMode) {
+          if (request.body) {
+            const requestRestrictedConfig = matchedRule.restrictedConfig?.request
+            if (requestRestrictedConfig) {
+              try {
+                const decryptedRequest = await decryptByRestrictedAes(request.body, requestRestrictedConfig)
+                if (mounted)
+                  setDecryptedBody(decryptedRequest)
+              }
+              catch (requestError) {
+                const message = requestError instanceof Error ? requestError.message : String(requestError)
+                if (mounted)
+                  setDecryptedBody(`[Restricted Error]: ${message}`)
+              }
+            }
+            else if (mounted) {
+              setDecryptedBody('[Restricted Error]: Request AES 配置缺失')
+            }
+          }
+          else if (mounted) {
+            setDecryptedBody(null)
+          }
+
+          if (request.responseBody) {
+            const responseRestrictedConfig = matchedRule.restrictedConfig?.response
+            if (responseRestrictedConfig) {
+              try {
+                const decryptedResponseBody = await decryptByRestrictedAes(request.responseBody, responseRestrictedConfig)
+                if (mounted)
+                  setDecryptedResponse(decryptedResponseBody)
+              }
+              catch (responseError) {
+                const message = responseError instanceof Error ? responseError.message : String(responseError)
+                if (mounted)
+                  setDecryptedResponse(`[Restricted Error]: ${message}`)
+              }
+            }
+            else if (mounted) {
+              setDecryptedResponse('[Restricted Error]: Response AES 配置缺失')
+            }
+          }
+          else if (mounted) {
+            setDecryptedResponse(null)
+          }
+
+          if (request.query && request.query.length > 0) {
+            const queryRestrictedConfig = matchedRule.restrictedConfig?.query
+            if (queryRestrictedConfig) {
+              const decryptedQueryResult = await Promise.all(request.query.map(async (queryItem: DecryptedQuery) => {
+                // 单个 query 解密失败时仅影响当前项，避免整组回退
+                try {
+                  const decryptedValue = await decryptByRestrictedAes(queryItem.value, queryRestrictedConfig)
+                  return {
+                    name: queryItem.name,
+                    value: decryptedValue,
+                  }
+                }
+                catch (queryError) {
+                  const message = queryError instanceof Error ? queryError.message : String(queryError)
+                  return {
+                    name: queryItem.name,
+                    value: `[Restricted Error]: ${message}`,
+                  }
+                }
+              }))
+              if (mounted)
+                setDecryptedQuery(decryptedQueryResult)
+            }
+            else if (mounted) {
+              setDecryptedQuery(null)
+            }
+          }
+          else if (mounted) {
+            setDecryptedQuery(null)
+          }
+
+          return
         }
 
         if (request.body) {
@@ -238,6 +338,8 @@ export function RequestDetail({ request }: RequestDetailProps) {
 
     return () => {
       mounted = false
+      if (retryTimerId)
+        clearTimeout(retryTimerId)
     }
   }, [request])
 
@@ -273,9 +375,8 @@ export function RequestDetail({ request }: RequestDetailProps) {
                   ? (
                       request.query.length > 0
                         ? (
-                            request.query.map((q, i) => (
-                              // eslint-disable-next-line react/no-array-index-key
-                              <Row key={i} label={q.name} value={q.value} />
+                            attachQueryStableKeys(request.query).map(q => (
+                              <Row key={q.stableKey} label={q.name} value={q.value} />
                             ))
                           )
                         : (
@@ -289,9 +390,8 @@ export function RequestDetail({ request }: RequestDetailProps) {
               </Tab>
               {decryptedQuery && (
                 <Tab id="decrypted" label="Decrypted ✨">
-                  {decryptedQuery.map((q, i) => (
-                    // eslint-disable-next-line react/no-array-index-key
-                    <Row key={i} label={q.name} value={q.value} />
+                  {attachQueryStableKeys(decryptedQuery).map(q => (
+                    <Row key={q.stableKey} label={q.name} value={q.value} />
                   ))}
                 </Tab>
               )}
@@ -400,17 +500,21 @@ function CodeBlock({ content, highlight }: { content: string, highlight?: string
     try {
       const regex = new RegExp(`(${highlight.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi')
       const parts = formatted.split(regex)
-      displayContent = parts.map((part, i) =>
-        regex.test(part)
-          ? (
-              <mark key={i} className="bg-yellow-200 text-black rounded-sm px-0.5 mx-[-2px]">
-                {part}
-              </mark>
-            )
-          : (
-              part
-            ),
-      )
+      let currentOffset = 0
+      displayContent = parts.map((part) => {
+        const key = `${part}-${currentOffset}`
+        currentOffset += part.length
+        const isMatch = part.toLowerCase() === highlight.toLowerCase()
+        if (isMatch) {
+          return (
+            <mark key={key} className="bg-yellow-200 text-black rounded-sm px-0.5 mx-[-2px]">
+              {part}
+            </mark>
+          )
+        }
+
+        return part
+      })
     }
     catch {
       // 正则错误时忽略高亮
