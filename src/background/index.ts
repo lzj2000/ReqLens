@@ -1,5 +1,7 @@
 import { addMessageListener, DEVTOOLS_MESSAGE_TYPES, sendMessage } from '../shared/messaging'
 import {
+  type DecryptionRule,
+  getDecryptionRules,
   getMockGlobalEnabled,
   getMockRules,
   increaseMockHitCount,
@@ -67,6 +69,88 @@ function inferResponseContentType(responseBody: string): string {
  */
 function buildMockResponseHeaders(responseBody: string): FetchHeaderEntry[] {
   return [{ name: 'content-type', value: inferResponseContentType(responseBody) }]
+}
+
+/**
+ * 依据请求 URL 查找最匹配的启用解密规则
+ */
+async function findMatchedDecryptionRule(requestUrl: string): Promise<DecryptionRule | null> {
+  // 读取解密规则列表
+  const rules = await getDecryptionRules()
+  // 过滤出启用且正则可匹配当前请求 URL 的规则
+  const matchedRules = rules.filter((rule) => {
+    if (!rule.enabled) {
+      return false
+    }
+
+    try {
+      return new RegExp(rule.domainRegex).test(requestUrl)
+    }
+    catch {
+      return false
+    }
+  })
+
+  // 优先选择 domainRegex 更长的规则，尽量匹配更具体的域名
+  matchedRules.sort((leftRule, rightRule) => rightRule.domainRegex.length - leftRule.domainRegex.length)
+  return matchedRules[0] || null
+}
+
+interface RuntimeEvaluateResult {
+  result?: {
+    value?: unknown
+  }
+}
+
+/**
+ * 在目标页面上下文执行响应加密脚本
+ */
+async function executeResponseEncryptScript(tabId: number, script: string, responseBody: string): Promise<string> {
+  // 将用户脚本包装成表达式，通过 CDP 在页面上下文执行
+  const expression = `
+    (() => {
+      try {
+        const input = ${JSON.stringify(responseBody)};
+        const libraries = {};
+        const userFunc = new Function('input', 'libraries', ${JSON.stringify(script)});
+        const result = userFunc(input, libraries);
+        return typeof result === 'string' ? result : JSON.stringify(result);
+      } catch (e) {
+        return ${JSON.stringify(responseBody)};
+      }
+    })()
+  `
+
+  try {
+    // 执行表达式并按值返回结果
+    const runtimeResult = await sendDebuggerCommand<RuntimeEvaluateResult>(tabId, 'Runtime.evaluate', {
+      expression,
+      returnByValue: true,
+    })
+    // 读取执行结果
+    const encryptedValue = runtimeResult.result?.value
+    if (typeof encryptedValue === 'string') {
+      return encryptedValue
+    }
+  }
+  catch {
+    // ignore and fallback
+  }
+
+  return responseBody
+}
+
+/**
+ * 根据命中的解密规则对 Mock 响应执行可选加密
+ */
+async function applyOptionalResponseEncryption(tabId: number, requestUrl: string, responseBody: string): Promise<string> {
+  // 查找当前请求对应的解密规则
+  const matchedDecryptionRule = await findMatchedDecryptionRule(requestUrl)
+  if (!matchedDecryptionRule || !matchedDecryptionRule.responseEncryptScript?.trim()) {
+    return responseBody
+  }
+
+  return executeResponseEncryptScript(tabId, matchedDecryptionRule.responseEncryptScript, responseBody)
 }
 
 /** 当前活跃的 DevTools tab 集合 */
@@ -261,11 +345,14 @@ async function handleRequestPaused(debuggee: chrome.debugger.Debuggee, params: F
     await new Promise(resolve => setTimeout(resolve, matchedRule.latencyMs))
   }
 
+  // 在 fulfill 前按解密规则中的可选脚本处理响应体
+  const encryptedResponseBody = await applyOptionalResponseEncryption(tabId, params.request.url, matchedRule.responseBody)
+
   await sendDebuggerCommand(tabId, 'Fetch.fulfillRequest', {
     requestId,
     responseCode: matchedRule.status,
-    responseHeaders: buildMockResponseHeaders(matchedRule.responseBody),
-    body: encodeBodyToBase64(matchedRule.responseBody),
+    responseHeaders: buildMockResponseHeaders(encryptedResponseBody),
+    body: encodeBodyToBase64(encryptedResponseBody),
   })
 
   await increaseMockHitCount(matchedRule.id)

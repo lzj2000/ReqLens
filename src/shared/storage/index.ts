@@ -13,6 +13,8 @@ export interface DecryptionRule {
   domainRegex: string
   requestScript: string
   responseScript: string
+  /** 仅用于 Mock 返回前的可选加密脚本 */
+  responseEncryptScript?: string
   queryScript?: string
   enabled: boolean
 }

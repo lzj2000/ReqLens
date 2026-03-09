@@ -202,6 +202,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
       domainRegex: '',
       requestScript: DEFAULT_SCRIPT_TEMPLATE,
       responseScript: DEFAULT_SCRIPT_TEMPLATE,
+      responseEncryptScript: '',
       queryScript: DEFAULT_QUERY_SCRIPT_TEMPLATE,
       enabled: true,
     }
@@ -612,6 +613,13 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                           const updatedRule = updateActiveDecryptionScriptValue(decryptionEditForm, value)
                           setDecryptionEditForm(updatedRule)
                         }}
+                      />
+
+                      <TextareaField
+                        label="Response Encrypt Script (for Mock, optional)"
+                        value={decryptionEditForm.responseEncryptScript || ''}
+                        readOnly={isDefaultRule(decryptionEditForm.id)}
+                        onChange={value => setDecryptionEditForm({ ...decryptionEditForm, responseEncryptScript: value })}
                       />
 
                       {!isDefaultRule(decryptionEditForm.id) && (
