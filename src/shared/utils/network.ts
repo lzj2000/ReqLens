@@ -98,3 +98,16 @@ export function getBoundaryFromContentType(contentType: string): string | undefi
   const match = contentType.match(/boundary=(?:"([^"]+)"|([^;]+))/i)
   return match ? (match[1] || match[2]) : undefined
 }
+
+/**
+ * 规范化 URL 为 origin + pathname，用于忽略 query 匹配
+ */
+export function normalizeUrlToPath(rawUrl: string): string | null {
+  try {
+    const parsedUrl = new URL(rawUrl)
+    return `${parsedUrl.origin}${parsedUrl.pathname}`
+  }
+  catch {
+    return null
+  }
+}

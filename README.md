@@ -68,7 +68,7 @@ pnpm build
 
 脚本会被包装为：
 
-```js
+```txt
 // 伪代码
 const userFunc = new Function('input', 'libraries', scriptText)
 return userFunc(input, libraries)

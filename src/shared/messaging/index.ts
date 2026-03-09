@@ -4,10 +4,32 @@
 /** DevTools 消息类型常量表 */
 export const DEVTOOLS_MESSAGE_TYPES = {
   NETWORK_REQUEST: 'devtools:network-request',
-}
+  MOCK_SESSION_START: 'devtools:mock-session-start',
+  MOCK_SESSION_STOP: 'devtools:mock-session-stop',
+  MOCK_CONFIG_CHANGED: 'devtools:mock-config-changed',
+  MOCK_HIT: 'background:mock-hit',
+} as const
 
 /** DevTools 消息类型联合 */
 export type DevtoolsMessageType = (typeof DEVTOOLS_MESSAGE_TYPES)[keyof typeof DEVTOOLS_MESSAGE_TYPES]
+
+/** Mock 规则命中的广播载荷 */
+export interface MockHitPayload {
+  /** 命中的规则 ID */
+  ruleId: string
+  /** 命中的请求方法 */
+  method: string
+  /** 命中的请求路径（origin + pathname） */
+  requestPath: string
+  /** 命中时间戳（ms） */
+  timestamp: number
+}
+
+/** DevTools 会话控制载荷 */
+export interface MockSessionPayload {
+  /** 当前 DevTools 对应的 tabId */
+  tabId: number
+}
 
 /**
  * DevTools 采集到的网络请求完成事件
@@ -21,7 +43,7 @@ export interface NetworkRequestPayload {
   /** 完整 URL */
   url: string
   /** 查询参数 (通常为数组，但也可能因宿主环境差异表现为其他类型，UI 层需做兜底处理) */
-  query: any
+  query: Array<{ name: string, value: string }> | string | null
   /** 请求体 (如果有) */
   body?: string
   /** 请求开始时间 (ISO 8601) */
@@ -34,11 +56,23 @@ export interface NetworkRequestPayload {
   size: number
   /** HTTP 状态码 (如 200, 404, 500; 网络错误可能为 0) */
   status: number
+  /** 是否命中 Mock 规则 */
+  isMocked?: boolean
+  /** 命中的 Mock 规则 ID */
+  matchedMockRuleId?: string
+  /** 命中 Mock 时的请求路径（origin + pathname） */
+  matchedMockRequestPath?: string
+  /** 命中 Mock 时的方法 */
+  matchedMockMethod?: string
 }
 
 /** 消息路由表：每个 type 对应一个 payload 结构 */
 interface MessageMap {
   [DEVTOOLS_MESSAGE_TYPES.NETWORK_REQUEST]: NetworkRequestPayload
+  [DEVTOOLS_MESSAGE_TYPES.MOCK_SESSION_START]: MockSessionPayload
+  [DEVTOOLS_MESSAGE_TYPES.MOCK_SESSION_STOP]: MockSessionPayload
+  [DEVTOOLS_MESSAGE_TYPES.MOCK_CONFIG_CHANGED]: null
+  [DEVTOOLS_MESSAGE_TYPES.MOCK_HIT]: MockHitPayload
 }
 
 /** 标准消息包裹结构 */
